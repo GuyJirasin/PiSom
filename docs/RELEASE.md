@@ -18,6 +18,5 @@
 - ข้อ [HUMAN] ด้านคุณภาพคำตอบและการซ้อมเดโมบางข้อ ผู้ใช้จะซ้อมเอง
 
 ## วิธีรัน
-1. `npm start` (ตั้ง `PORT`, `PUBLIC_BASE_URL` ใน `.env`)
-2. `cloudflared tunnel --url http://127.0.0.1:8787` แล้วนำ URL ใส่ `PUBLIC_BASE_URL`
-3. เปิด `/share` ขึ้นจอให้ผู้ฟังสแกน QR
+1. `npm run demo` เปิด tunnel และ server พร้อมกัน ใส่ `PUBLIC_BASE_URL` ให้เอง (ต้องมี cloudflared)
+2. เปิด `/share` ขึ้นจอให้ผู้ฟังสแกน QR
