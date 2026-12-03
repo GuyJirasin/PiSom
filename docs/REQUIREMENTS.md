@@ -1,6 +1,6 @@
 # REQUIREMENTS: พี่ส้ม
 
-สถานะ: **ร่างรอคนอนุมัติ** (ประตูขั้น 1 ตาม CLAUDE.md) · อ้างอิง: [Intent.md](Intent.md)
+สถานะ: **อนุมัติแล้ว (ขั้น 1)** · มีการแก้ไขระหว่างขั้น Design ดูส่วนที่ 10 · อ้างอิง: [Intent.md](Intent.md)
 
 เอกสารนี้บอกว่าระบบ **ต้องทำอะไร** ไม่บอกว่าทำด้วยอะไร (เช่น Cloudflare Tunnel, ngrok, stream-json, โครง server ไปอยู่ใน `DESIGN.md`)
 
@@ -143,7 +143,8 @@ Intent (I-x.y / D1-D4 / R-n)  →  FR-nn / NFR-nn  →  AC-FR-nn.m  →  Test (�
 #### FR-14 ตอบรับเร็ว · Pri S · Source: I-4.5 · G-Q5, G-Q10b
 | AC | Verify | Given / When / Then |
 |---|---|---|
-| AC-FR-14.1 | [AUTO] | Given งานที่ถูกเรียก / When ผ่านไป 10 วินาที / Then มีข้อความตอบรับ (เช่น "รับทราบค่ะ กำลังทำ") ส่งแล้ว |
+| AC-FR-14.1 | [AUTO] | Given งานที่ถูกเรียก (ทุกกรณี รวมข้อความที่ต้องผ่านชั้น AI) / When ผ่านไป 10 วินาที **นับจากที่ server ได้รับ webhook** / Then มีข้อความตอบรับ (เช่น "รับทราบค่ะ กำลังทำ") ส่งแล้วด้วย reply (ตัวเลข 10 วินาทีเป็นเป้าหมายเพื่อให้ตอบทันช่วงที่ reply ใช้ได้ ซึ่งสำคัญต่อโควตา) |
+| AC-FR-14.4 | [AUTO] | Given งานที่ถูกเรียก / When ตอบรับแล้ว / Then ระบบบันทึกเวลารับ webhook เวลาที่ส่งตอบรับ ช่องทางที่ใช้ (reply/push) และเวลาที่ใช้ เพื่อให้เจ้าของโปรเจกต์ตรวจได้ว่าตอบทันช่วง reply หรือไม่ (เพิ่มในขั้น Design) |
 | AC-FR-14.2 | [AUTO] | Given ข้อความตอบรับส่งผ่านช่องทาง reply ได้ภายในเวลาที่ reply ใช้ได้ / When ส่ง / Then ใช้ reply ไม่ใช้ push (ลดโควตา) |
 | AC-FR-14.3 | [AUTO] (stub) | Given reply ใช้ไม่ได้แล้ว (หมดอายุหรือถูกใช้แล้ว) / When ต้องตอบ / Then ถอยไปส่งแบบ push ได้โดยไม่ล้มเหลว |
 
@@ -158,6 +159,7 @@ Intent (I-x.y / D1-D4 / R-n)  →  FR-nn / NFR-nn  →  AC-FR-nn.m  →  Test (�
 | AC | Verify | Given / When / Then |
 |---|---|---|
 | AC-FR-16.1 | [AUTO] | Given งานที่ทำสำเร็จ / When ส่งผล / Then ผลลัพธ์พร้อมลิงก์ (ถ้ามี) อยู่ในข้อความเดียว ไม่แตกเป็นหลายข้อความ |
+| AC-FR-16.2 | [AUTO] | Given คำตอบที่ agent เขียนมา (เช่น มีลิงก์ `file:///C:/Users/...` หรือ `**ตัวหนา**` หรือ `[ชื่อ](ลิงก์)`) / When ส่งเข้ากลุ่ม / Then ข้อความที่ส่งไม่มีพาธของเครื่อง (`C:\`, `file://`, ชื่อผู้ใช้เครื่อง) และไม่มีรูปแบบ markdown ที่ LINE ไม่แสดงผล (เพิ่มในขั้น Design: พบว่า agy ตอบเป็น markdown พร้อมพาธเครื่อง) |
 
 #### FR-17 เพดานเวลาต่องาน · Pri M · Source: I-4.6 · G-Q5
 | AC | Verify | Given / When / Then |
@@ -185,6 +187,7 @@ Intent (I-x.y / D1-D4 / R-n)  →  FR-nn / NFR-nn  →  AC-FR-nn.m  →  Test (�
 | AC-FR-19.4 | [AUTO] (stub) | Given ไม่มีอินเทอร์เน็ตแล้วกลับมา / When ถึงจุดที่ส่งข้อความได้ / Then ส่งข้อความขอโทษที่ค้างอยู่เท่าที่ทำได้ |
 | AC-FR-19.5 | [AUTO] (stub) | Given error ทุกกรณีข้างต้น / When ดูข้อความที่ส่ง / Then ไม่มี stack trace ไม่มี path ในเครื่อง ไม่มี secret |
 | AC-FR-19.6 | [AUTO] (stub) | Given error ใดๆ ในการทำงานของ 1 งาน / When ผ่านไป / Then server ยังรับ webhook และทำงานถัดไปได้ ไม่ต้องรีสตาร์ท |
+| AC-FR-19.7 | [AUTO] (stub) | Given server ถูกรีสตาร์ทขณะมีงาน "กำลังทำ" หรือ "รอคิว" อยู่ / When server เริ่มทำงานใหม่ / Then งานเหล่านั้นถูกตั้งเป็นล้ม มีข้อความขอโทษเข้ากลุ่ม 1 ข้อความ ไม่ถูกทำซ้ำเอง และข้อความที่เก็บไว้ยังครบ (เพิ่มในขั้น Design) |
 
 #### FR-20 จำกัดจำนวน push ต่องาน · Pri S · Source: R-5 · G-Q10b
 | AC | Verify | Given / When / Then |
@@ -274,6 +277,7 @@ Intent (I-x.y / D1-D4 / R-n)  →  FR-nn / NFR-nn  →  AC-FR-nn.m  →  Test (�
 | AC-FR-30.1 | [HUMAN] | Given คำตอบในแชทหลายข้อความ / When อ่าน / Then ใช้ภาษาไทยที่ผู้ถามใช้ น้ำเสียงเป็นกันเองลงท้ายสุภาพ มุกอยู่แค่ในข้อความแชท |
 | AC-FR-30.2 | [HUMAN] | Given ผลงาน (เว็บ สไลด์ ผลค้นหา) / When อ่าน / Then เนื้อหาจริงจัง ไม่มีมุกฝังในผลงาน |
 | AC-FR-30.3 | [AUTO] | Given ข้อความตอบ 1 ข้อความ / When วัดความยาว / Then ไม่เกิน 1,000 ตัวอักษร ถ้ายาวกว่านั้นส่งเป็นสรุปสั้นพร้อมลิงก์ |
+| AC-FR-30.4 | [AUTO] (stub) | Given คำตอบของ agent ยาวเกิน 1,000 ตัวอักษร / When server ตรวจก่อนส่ง / Then ขอให้ agent ย่อ 1 ครั้งใน conversation เดิม ถ้ายังเกินให้ตัดและต่อท้ายว่าตัดแล้ว ข้อความที่ส่งไม่เกิน 1,000 ตัวอักษร (เพิ่มในขั้น Design) |
 
 #### FR-31 เกณฑ์ผ่านของฉากเดโม · Pri M · Source: I-5.1, D1-D4 · G-Q4
 | AC | Verify | Given / When / Then |
@@ -330,49 +334,49 @@ Intent (I-x.y / D1-D4 / R-n)  →  FR-nn / NFR-nn  →  AC-FR-nn.m  →  Test (�
 |---|---|---|
 | OQ-1 | จำนวนสมาชิกกลุ่ม (N) และโควตาข้อความจริงของ LINE OA (น่าจะ 300 ต่อเดือน ยังไม่ยืนยัน) พอสำหรับซ้อมและเดโมไหม | เจ้าของโปรเจกต์ ก่อนขั้น Test |
 | OQ-2 | เงื่อนไข Antigravity บนบัญชี consumer: มีผู้อ้างว่า FAQ ระบุว่าการห่อ `agy` ในแอปอื่นไม่รองรับ ยังไม่ได้ตรวจต้นทาง (เจ้าของโปรเจกต์ยอมรับความเสี่ยงแล้วตาม R-3) | บันทึกไว้เฉยๆ |
-| OQ-3 | `agy` 1.5.8 บน Windows ส่งผลลัพธ์ผ่าน pipe/subprocess ได้ครบไหม (เคยมีบั๊ก non-TTY) | ทดสอบเร็วๆ ต้นขั้น Design |
+| OQ-3 | ~~`agy` 1.5.8 บน Windows ส่งผลลัพธ์ผ่าน pipe/subprocess ได้ครบไหม~~ **ตอบแล้ว:** ผ่าน เรียกจาก Node โดยปิด stdin ได้ JSON และ stream-json ครบ (ทดสอบ 2026-12-03) | ปิดแล้ว |
 | OQ-4 | reply token ใช้ได้กี่วินาทีจริง และ AI ตอบทันเงื่อนไข reply ไหม | เจ้าของโปรเจกต์ทดสอบจริง |
 | OQ-5 | จะรู้ `groupId` ของกลุ่มอย่างไร (FR-06.4 เสนอให้ดูจาก log ตอนยังไม่ได้ตั้งค่า) | ยืนยันตอน Design |
-| OQ-6 | ข้อมูลของ agy (conversation, transcript) เก็บที่ไหนและมีวิธีลบไหม (พบว่าอยู่ใต้ `~/.gemini/antigravity-cli/`) | ตรวจตอน Design ก่อนเขียน test ของ FR-09.1 |
+| OQ-6 | ข้อมูลของ agy เก็บที่ `~/.gemini/antigravity-cli/conversations/<id>.db`, `brain/<id>/` และมีแถวอ้างอิงใน `conversation_summaries.db` ไม่มีคำสั่งลบของ agy ต้องลบไฟล์เองตาม id **ตอบแล้ว (ขั้น Test):** `conversation_summaries.db` มีตาราง `conversation_summaries` (คีย์ `conversation_id`), `conversations_fts` (ตาราง FTS5 หลายแถวต่อ id, คอลัมน์ `conversation_id`) และ `conversation_parents` (`conversation_id`, `parent_id`) test ของ FR-09.1 สร้างที่เก็บจำลองตาม schema นี้ | ปิดแล้ว |
 | OQ-7 | เนื้อหารูปจาก LINE ดาวน์โหลดได้นานแค่ไหนหลังส่ง (FR-02.2 ดาวน์โหลดทันทีเพื่อกันไว้ก่อน) | ตรวจตอน Design |
 | OQ-8 | การลบหลังเดโมครอบคลุมไฟล์ที่ agent สร้างนอกโฟลเดอร์ทำงานด้วยไหม (agent อาจเขียนที่อื่นได้ ตาม R-2) | ยอมรับเป็นข้อจำกัด หรือเพิ่ม AC ตอน Design |
 
 ## 8. ตาราง Traceability
 
-ช่อง Test จะเติมในขั้น 3 (Test)
+ช่อง Test เติมในขั้น 3 โดย `npm run trace -- --write` (อ่านรหัส AC จากชื่อ test) ส่วน `[HUMAN] n ข้อ` คือ AC ที่คนตรวจ ไม่มีไฟล์ test
 
 | Intent | FR / NFR | AC | Test |
 |---|---|---|---|
-| I-1 | FR-04 | AC-FR-04.1-04.3 | |
-| I-2.1, I-2.2 | FR-04 (บริบทร่วม) | AC-FR-04.1-04.3 | |
-| I-3.1 | FR-12 | AC-FR-12.1 | |
-| I-3.2 | บริบท (ส่วนที่ 5) | | |
-| I-4.1 | FR-13, FR-21, FR-22 | AC-FR-13.1-13.2, AC-FR-21.1-21.4, AC-FR-22.1-22.3 | |
-| I-4.2 | FR-13 | AC-FR-13.1-13.2 | |
-| I-4.3 | FR-30 | AC-FR-30.1-30.3 | |
-| I-4.4 | FR-10, FR-11 | AC-FR-10.1-10.3, AC-FR-11.1-11.4 | |
-| I-4.5 | FR-14, FR-15, FR-16 | AC-FR-14.1-14.3, AC-FR-15.1-15.3, AC-FR-16.1 | |
-| I-4.6 | FR-17, FR-19 | AC-FR-17.1-17.3, AC-FR-19.1-19.6 | |
-| I-4.7 | FR-02, FR-23 | AC-FR-02.1-02.3, AC-FR-23.1-23.2 | |
-| I-5.1 | FR-31 | AC-FR-31.1-31.2 | |
-| D1 | FR-24 | AC-FR-24.1-24.5 | |
-| D2 | FR-25, FR-28 | AC-FR-25.1-25.4, AC-FR-28.1-28.4 | |
-| D3 | FR-26, FR-28 | AC-FR-26.1-26.3, AC-FR-28.1-28.4 | |
-| D4 | FR-27 | AC-FR-27.1-27.3 | |
-| I-6.1, I-6.2 | บริบท (ส่วนที่ 5) | | |
-| I-6.3 | บริบท (ส่วนที่ 5), FR-18 | AC-FR-18.1-18.4 | |
-| I-6.4 | บริบท (ส่วนที่ 5), FR-18, NFR-01 | AC-FR-18.1-18.4, AC-NFR-01.1 | |
-| I-6.5 | FR-06 | AC-FR-06.1-06.4 | |
-| I-7.1 | FR-01, FR-02, FR-03, FR-04, NFR-02 | AC-FR-01.1-01.5, AC-FR-02.1-02.3, AC-FR-03.1, AC-NFR-02.1 | |
-| I-7.2 | FR-08 | AC-FR-08.1-08.3 | |
-| I-7.3 | FR-09, FR-05 | AC-FR-09.1-09.4, AC-FR-05.1-05.2 | |
-| I-8.1, I-8.2, I-8.3 | FR-29 | AC-FR-29.1-29.2 | |
-| I-9.1 | บริบท (ส่วนที่ 5) | | |
-| R-1 | FR-29 | AC-FR-29.1-29.2 | |
-| R-2 | FR-07, FR-12, FR-22, NFR-03 | AC-FR-07.1-07.2, AC-FR-12.1, AC-FR-22.1, AC-NFR-03.1-03.2 | |
-| R-3 | OQ-2 | | |
-| R-4 | บริบท (ส่วนที่ 5), FR-13 | AC-FR-13.2 | |
-| R-5 | FR-15, FR-16, FR-20 | AC-FR-15.1-15.2, AC-FR-16.1, AC-FR-20.1-20.2 | |
+| I-1 | FR-04 | AC-FR-04.1-04.3 | integration/conversation, unit/context |
+| I-2.1, I-2.2 | FR-04 (บริบทร่วม) | AC-FR-04.1-04.3 | integration/conversation, unit/context |
+| I-3.1 | FR-12 | AC-FR-12.1 | integration/trigger |
+| I-3.2 | บริบท (ส่วนที่ 5) | |  |
+| I-4.1 | FR-13, FR-21, FR-22 | AC-FR-13.1-13.2, AC-FR-21.1-21.4, AC-FR-22.1-22.3 | agy-real/scenes.live, integration/conversation, integration/trigger, unit/context, [HUMAN] 3 ข้อ |
+| I-4.2 | FR-13 | AC-FR-13.1-13.2 | agy-real/scenes.live, integration/trigger, [HUMAN] 1 ข้อ |
+| I-4.3 | FR-30 | AC-FR-30.1-30.4 | integration/output, unit/sanitize, [HUMAN] 2 ข้อ |
+| I-4.4 | FR-10, FR-11 | AC-FR-10.1-10.3, AC-FR-11.1-11.4 | agy-real/trigger.live, integration/trigger, unit/trigger, [HUMAN] 1 ข้อ |
+| I-4.5 | FR-14, FR-15, FR-16 | AC-FR-14.1-14.4, AC-FR-15.1-15.3, AC-FR-16.1-16.2 | integration/ack, integration/output, unit/sanitize, [HUMAN] 1 ข้อ |
+| I-4.6 | FR-17, FR-19 | AC-FR-17.1-17.3, AC-FR-19.1-19.7 | integration/failures, integration/queue, unit/sanitize |
+| I-4.7 | FR-02, FR-23 | AC-FR-02.1-02.3, AC-FR-23.1-23.2 | integration/conversation, integration/storage, [HUMAN] 1 ข้อ |
+| I-5.1 | FR-31 | AC-FR-31.1-31.2 | [HUMAN] 2 ข้อ |
+| D1 | FR-24 | AC-FR-24.1-24.5 | agy-real/scenes.live, integration/conversation, unit/context, [HUMAN] 1 ข้อ |
+| D2 | FR-25, FR-28 | AC-FR-25.1-25.4, AC-FR-28.1-28.4 | agy-real/scenes.live, integration/purge, integration/web, unit/web, [HUMAN] 2 ข้อ |
+| D3 | FR-26, FR-28 | AC-FR-26.1-26.3, AC-FR-28.1-28.4 | agy-real/scenes.live, integration/purge, integration/web, unit/web, [HUMAN] 2 ข้อ |
+| D4 | FR-27 | AC-FR-27.1-27.3 | agy-real/scenes.live, [HUMAN] 1 ข้อ |
+| I-6.1, I-6.2 | บริบท (ส่วนที่ 5) | |  |
+| I-6.3 | บริบท (ส่วนที่ 5), FR-18 | AC-FR-18.1-18.4 | integration/queue, unit/queue |
+| I-6.4 | บริบท (ส่วนที่ 5), FR-18, NFR-01 | AC-FR-18.1-18.4, AC-NFR-01.1 | integration/queue, integration/webhook, unit/queue |
+| I-6.5 | FR-06 | AC-FR-06.1-06.4 | integration/webhook |
+| I-7.1 | FR-01, FR-02, FR-03, FR-04, NFR-02 | AC-FR-01.1-01.5, AC-FR-02.1-02.3, AC-FR-03.1, AC-NFR-02.1 | integration/storage, unit/store |
+| I-7.2 | FR-08 | AC-FR-08.1-08.3 | integration/webhook, [HUMAN] 1 ข้อ |
+| I-7.3 | FR-09, FR-05 | AC-FR-09.1-09.4, AC-FR-05.1-05.2 | integration/purge, integration/storage, unit/store |
+| I-8.1, I-8.2, I-8.3 | FR-29 | AC-FR-29.1-29.2 | integration/conversation, unit/context, [HUMAN] 1 ข้อ |
+| I-9.1 | บริบท (ส่วนที่ 5) | |  |
+| R-1 | FR-29 | AC-FR-29.1-29.2 | integration/conversation, unit/context, [HUMAN] 1 ข้อ |
+| R-2 | FR-07, FR-12, FR-22, NFR-03 | AC-FR-07.1-07.2, AC-FR-12.1, AC-FR-22.1, AC-NFR-03.1-03.2 | integration/conversation, integration/storage, integration/trigger, integration/webhook, unit/context, unit/secrets, unit/webhook-signature |
+| R-3 | OQ-2 | |  |
+| R-4 | บริบท (ส่วนที่ 5), FR-13 | AC-FR-13.2 | [HUMAN] 1 ข้อ |
+| R-5 | FR-15, FR-16, FR-20 | AC-FR-15.1-15.2, AC-FR-16.1, AC-FR-20.1-20.2 | integration/ack, [HUMAN] 1 ข้อ |
 
 ## 9. เกณฑ์ของไฟล์นี้เพื่อผ่านประตูขั้น 1
 
@@ -380,4 +384,17 @@ Intent (I-x.y / D1-D4 / R-n)  →  FR-nn / NFR-nn  →  AC-FR-nn.m  →  Test (�
 - [ ] ทุก FR/NFR มี AC อย่างน้อย 1 ข้อ และทุก AC มีป้าย `[AUTO]` หรือ `[HUMAN]`
 - [ ] ทุกข้อใน Intent ข้อ 4-8 และ D1-D4 มี FR/NFR รองรับ (ดูตารางส่วนที่ 8)
 - [ ] มีส่วนข้อสมมติและคำถามที่ยังเปิดอยู่
-- [ ] **คนอ่านและอนุมัติ Intent (รวมรหัสที่เพิ่ม และ I-4.7 กับข้อความเรื่องรูปใน I-7.1, I-7.2) และ AC ทั้งหมด** ก่อนเข้าขั้น 2 Design
+- [x] **คนอ่านและอนุมัติ Intent (รวมรหัสที่เพิ่ม และ I-4.7 กับข้อความเรื่องรูปใน I-7.1, I-7.2) และ AC ทั้งหมด** ก่อนเข้าขั้น 2 Design (อนุมัติแล้ว)
+
+## 10. ประวัติการแก้ไขหลังอนุมัติ
+
+การแก้ไขจากขั้น Design ตามกฎ CLAUDE.md (เพิ่ม AC ก่อน แล้วค่อยออกแบบ/เขียน test) **รอคนอนุมัติ**
+
+| การแก้ไข | เหตุผล |
+|---|---|
+| เพิ่ม AC-FR-14.4 (บันทึกเวลารับ webhook ถึงตอบรับและช่องทาง) | เจ้าของโปรเจกต์ระบุว่าต้องนับจากตอนรับ webhook เพราะเกี่ยวกับการตอบทันช่วง reply (ถ้าช้า กลายเป็น push กินโควตา) จึงคง AC-FR-14.1 เดิมที่นับจากข้อความ ไม่ผ่อนให้นับหลังชั้น AI ตามที่เสนอไว้ก่อนหน้า |
+| เพิ่ม AC-FR-16.2 | ทดสอบพบ agy ตอบเป็น markdown พร้อมพาธเครื่อง `file:///C:/Users/...` ขัดกับ AC-FR-19.5 และ LINE ไม่แสดง markdown (grill DQ9) |
+| เพิ่ม AC-FR-30.4 | วิธีบังคับความยาว 1,000 ตัวอักษร (grill DQ9) |
+| เพิ่ม AC-FR-19.7 | งานค้างตอน server รีสตาร์ท (grill DQ11) |
+| ปิด OQ-3, ตอบ OQ-6 บางส่วน | ผลทดสอบในขั้น Design |
+| ปิด OQ-6 (ได้ schema ของ `conversation_summaries.db`) และเติมคอลัมน์ Test ในส่วนที่ 8 | ขั้น Test (ไม่เปลี่ยนความหมายของ AC ใดๆ) |
