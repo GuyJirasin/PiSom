@@ -1,0 +1,7 @@
+# Secrets - never commit
+secret/
+.env
+line-config.json
+
+# Python
+__pycache__/
