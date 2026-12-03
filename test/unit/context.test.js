@@ -38,15 +38,29 @@ test('AC-FR-04.2 ไฟล์แชทรายวันมีทุกข้อ
 
 test('AC-FR-04.3 ข้อความรูปปรากฏเป็นการอ้างถึงไฟล์ของรูปนั้น (เส้นทางสัมพัทธ์กับโฟลเดอร์ทำงาน)', async () => {
   const { renderChatDay } = await load('context.js');
-  const md = renderChatDay([m('img1', 1, '', { kind: 'image', file_path: 'chat/img/img1.png' }), m('img2', 2, '', { kind: 'image', file_path: null })]);
+  const md = renderChatDay([m('img1', 1, '', { kind: 'image', file_path: 'chat/img/img1.png' })]);
   assert.match(md, /chat\/img\/img1\.png/);
-  assert.match(md, /รูปภาพ \(โหลดไม่ได้\)/);
 });
 
-test('AC-FR-04.3 placeholder ของสติกเกอร์/ไฟล์/เสียง/วิดีโอ ไม่อ้างไฟล์', async () => {
+test('AC-FR-03.1 สติกเกอร์ในบริบทเป็น [สติกเกอร์: ชื่อ] ไม่อ้างไฟล์', async () => {
   const { renderChatDay } = await load('context.js');
-  const md = renderChatDay(['sticker', 'file', 'audio', 'video'].map((k, i) => m('k' + i, i, '', { kind: k })));
-  for (const w of ['[สติกเกอร์]', '[ไฟล์]', '[เสียง]', '[วิดีโอ]']) assert.ok(md.includes(w), w);
+  const md = renderChatDay([m('s1', 1, '', { kind: 'sticker', sticker_id: 'happy', text: 'ดีใจ' })]);
+  assert.match(md, /[สติกเกอร์: ดีใจ]/);
+});
+
+test('AC-FR-05.1 ข้อความที่ถูกยกเลิกไม่ปรากฏในไฟล์แชท / AC-FR-08.2 ข้อความระบบไม่ปรากฏเป็นคำสั่ง', async () => {
+  const { renderChatDay } = await load('context.js');
+  const md = renderChatDay([m('u1', 1, 'ความลับ', { unsent: 1 }), m('y1', 2, 'บอย เข้าร่วมกลุ่ม', { kind: 'system' }), m('k', 3, 'ปกติ')]);
+  assert.ok(!md.includes('ความลับ'));
+  assert.ok(!md.includes('เข้าร่วมกลุ่ม'));
+  assert.ok(md.includes('ปกติ'));
+});
+
+test('AC-FR-34.1 ข้อความ reply ในบริบทมีตัวอย่างข้อความที่ตอบ และ @mention แสดงชื่อ', async () => {
+  const { renderChatDay } = await load('context.js');
+  const md = renderChatDay([m('a', 1, 'นัดกี่โมง', { name: 'บอย' }), m('b', 2, 'สามโมงนะ @บอย', { reply_to: 'a', mentions: JSON.stringify(['บอย']) })]);
+  assert.match(md, /ตอบกลับ[^\n]*นัดกี่โมง/);
+  assert.match(md, /@บอย/);
 });
 
 test('AC-FR-22.2 prompt มีรายการผลงานเดิมพร้อมลิงก์', async () => {

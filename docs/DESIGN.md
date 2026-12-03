@@ -1,338 +1,341 @@
 # DESIGN: พี่ส้ม
 
-สถานะ: **ร่างรอคนเลือกแบบ/อนุมัติ** (ประตูขั้น 2 ตาม CLAUDE.md) · อ้างอิง: [Intent.md](Intent.md), [REQUIREMENTS.md](REQUIREMENTS.md)
+สถานะ: **ร่างรอคนเลือกแบบ/อนุมัติ (ขั้น 2 รอบใหม่ เว็บแชทจำลอง)** · อ้างอิง: [Intent.md](Intent.md), [REQUIREMENTS.md](REQUIREMENTS.md)
 
-เอกสารนี้บอกว่า **ทำด้วยอะไรและแบ่งอย่างไร** เพื่อให้ FR/NFR ใน REQUIREMENTS.md ทำได้จริง ทุกการตัดสินใจมีรหัส `DEC-nn` ชี้กลับ FR และโยงกับคำถามที่ grill (`DQn`)
+เอกสารนี้บอกว่า **ทำด้วยอะไรและแบ่งอย่างไร** เพื่อให้ FR/NFR ใน REQUIREMENTS.md ทำได้จริง ทุกการตัดสินใจมีรหัส `DEC-nn` ฉบับ LINE เดิมอยู่ใน git commit `bc95356`
 
-ตัวเลขเวลาที่ปรากฏในเอกสารนี้ (เช่น 3–9 วินาที) มาจากการทดลองเล็กๆ ตัวอย่างน้อย ใช้เป็นแนวโน้ม ไม่ใช่ข้อเท็จจริงที่ยืนยันแล้ว ข้อที่ยังไม่ยืนยันอยู่ในส่วนที่ 12
+ตัวเลขเวลาที่ปรากฏ (เช่น 8 วินาที) มาจากการทดลองตัวอย่างน้อย (2026-12-04) ใช้เป็นแนวโน้ม ข้อที่ยังไม่ยืนยันอยู่ในส่วนที่ 11
 
-## 1. ภาพรวมสถาปัตยกรรม
+## 1. ผลการทดลองที่ใช้ตัดสินใจ (OQ-9, OQ-10, OQ-12)
+
+| คำถาม | ทดลอง | ผล | ผลต่อ design |
+|---|---|---|---|
+| OQ-10 `--sandbox` จำกัดโฟลเดอร์ไหม | สั่ง agy เขียนไฟล์ในโฟลเดอร์ทำงาน + เขียนไฟล์นอกโฟลเดอร์ มี/ไม่มี `--sandbox` | **เขียนนอกโฟลเดอร์ได้ทั้งสองกรณี** (`--sandbox` จำกัดเฉพาะ terminal) `--add-dir` เป็นการ "เพิ่ม" โฟลเดอร์ ไม่ใช่การจำกัด | I-6.6 ทำได้แค่ระดับ prompt + ตัด secret ออกจาก env (DEC-07) ไม่มีระบบบังคับ ต้องบอกผู้ฟังตรงๆ (R-2) |
+| OQ-9 3 งานบน conversation เดียว | ต่อ conversation เดิมพร้อมกัน 3 process | ไม่ crash ทุกงานสำเร็จ แต่ **ประวัติ conversation หาย** (เหลือเฉพาะของงานที่เขียนทีหลังสุด) | ไม่ให้ 2 งานใช้ conversation เดียวกันพร้อมกัน → ใช้ **สล็อต conversation 3 อัน** (DEC-06) และพึ่งบริบทจาก store เป็นหลัก |
+| OQ-12 รัน 3 process พร้อมกัน | 3 งานเบาพร้อมกัน | ใช้เวลา 7–8 วินาที ต่องาน ไม่ช้ากว่างานเดี่ยวอย่างมีนัย ไม่เจอโควตา | งานหนักหลายตัวพร้อมกันยังไม่ได้วัด (ส่วนที่ 11) |
+| (ขั้น Test เดิม) | agy `-p` stdin ปิด, stream-json ปกติ | ใช้ได้ | คงวิธีเรียกเดิม |
+
+## 2. ภาพรวมสถาปัตยกรรม
 
 ```mermaid
 flowchart LR
-    LINE[LINE Platform] -- webhook POST --> TUN[Tunnel<br/>ngrok dev domain]
-    TUN --> WH
+    PH[มือถือ/เบราว์เซอร์ผู้ฟัง] -- https + wss --> TUN[Cloudflare quick tunnel<br/>*.trycloudflare.com]
+    TUN --> HTTP
     subgraph PC[เครื่องเดียว Windows 11]
-        WH[webhook] --> ST[(store<br/>SQLite + รูป)]
-        WH --> TR[trigger]
-        TR -- ชั้น 2 --> CL[classifier<br/>agy ค้างไว้ warm]
-        TR --> Q[queue]
+        HTTP[http server<br/>127.0.0.1] --> PAGES[หน้าแชท /<br/>/share QR]
+        HTTP --> UP[POST /upload]
+        HTTP --> WEB[web /s/token/ ผลงาน]
+        HTTP -- upgrade --> WSS[ws /ws<br/>hub]
+        WSS --> ST[(store<br/>SQLite + รูป)]
+        UP --> ST
+        WSS --> TR[trigger]
+        TR -- ชั้น 2 --> CL[classifier<br/>agy warm]
+        TR --> Q[queue<br/>3 พร้อมกัน + รอ 5]
         Q --> RN[runner]
-        RN -- spawn --> AGY[agy -p<br/>stream-json<br/>--conversation]
         CX[context] --> RN
         ST --> CX
-        AGY -- เขียนไฟล์ --> WS[live/workspace<br/>chat/ public/ work/]
-        WEB[web<br/>/s/token/...] --> WS
-        RN --> OB[outbox]
-        OB -- reply / push --> LINEAPI[LINE API]
+        RN -- spawn x3 --> AGY[agy -p stream-json<br/>conversation slot]
+        AGY --> WSP[live/workspace]
+        WEB --> WSP
+        RN --> BOT[botSay]
+        BOT --> WSS
     end
-    TUN --> WEB
-    PHONE[มือถือเครื่องอื่น 4G] -- เปิดลิงก์ผลงาน --> TUN
 ```
 
 หลักการ
-- server ตอบ webhook (200) ทันทีหลังเก็บข้อความ ไม่รอ AI (NFR-01)
+- server ยืนยันการรับข้อความทันทีหลังเก็บ ไม่รอ AI (NFR-01)
 - **เก็บก่อนเสมอ** แล้วค่อยตัดสินว่าจะเรียก AI ไหม (FR-01)
-- agy ทำงานเป็น process แยก เรียกใหม่ทุกงาน ต่อ session เดิมด้วย `--conversation` (DEC-03)
-- ทุกข้อความที่ส่งออกไปที่ LINE ผ่าน `outbox` ที่ retry ได้ (FR-19)
+- พี่ส้มคือ "สมาชิกคนหนึ่ง" ที่ server ส่งข้อความในนามเอง ผ่านช่องทางเดียวกับข้อความคน (`botSay`) เพื่อให้ถูกเก็บ ถูกกระจาย และอยู่ในบริบทเหมือนกัน
+- ทางเข้าเดียว (พอร์ตเดียว) ให้ tunnel ตัวเดียวรองรับ หน้าเว็บ WebSocket อัปโหลด และผลงาน (FR-39.2)
+- ใช้ WebSocket ไม่ใช้ SSE เพราะ quick tunnel ไม่รองรับ SSE
 
-## 2. การตัดสินใจหลัก
+## 3. การตัดสินใจหลัก
 
 | รหัส | ตัดสินใจ | ทางเลือกที่ไม่เลือก | เหตุผล | กระทบ |
 |---|---|---|---|---|
-| DEC-01 | Node.js 22 (JavaScript, ESM) + `node:sqlite` + `node:test` ไม่มีขั้น build | TypeScript, Python | เครื่องมีอยู่แล้ว ทีม 2–3 คน 5 ชั่วโมงต่อวัน ลดขั้นตอน (DQ1) | ทุกข้อ |
-| DEC-02 | server ฟังที่ `127.0.0.1` ทางเข้าสาธารณะมาจาก tunnel เท่านั้น | เปิดพอร์ตตรง | R-2 ลดพื้นผิวโจมตี (DQ14) | FR-07, NFR-03 |
-| DEC-03 | เรียก agy ใหม่ทุกงาน: `agy -p <prompt> --output-format stream-json --conversation <id> --dangerously-skip-permissions` ปิด stdin | process ค้างไว้ต่อกลุ่ม | kill ตอนเกินเวลาได้โดยไม่เสีย session เป็น error รายครั้ง และงานจริงใช้เวลาเป็นนาที ส่วนต่าง warm ไม่มีนัยสำคัญ (DQ2) | FR-13, FR-17, FR-21 |
-| DEC-04 | ชั้น 2 ใช้ agy อีกตัวแบบ stream-json **ค้างไว้ (warm)** แยกจากงานหลัก ใช้ effort ต่ำ ตัดสินทีละข้อความ รีสตาร์ททุก 20 ข้อความหรือเมื่อเกิดข้อผิดพลาด | เรียก agy ใหม่ทุกข้อความ, รวมกับงานหลัก | warm เร็วกว่า cold ราว 3–6 วินาที (วัดแล้ว) ช่วยให้ตอบรับทัน 10 วินาที และแยกจากบริบทงานหลัก (DQ3) | FR-11, FR-14 |
-| DEC-05 | ทางเข้าสาธารณะ B: ngrok dev domain ตัวเดียวทั้ง webhook `/hook` และผลงาน `/s/<token>/` ทดสอบหน้าเตือนบนมือถือ ถ้ามีให้สลับเป็น A (ngrok สำหรับ webhook + Cloudflare quick tunnel สำหรับผลงาน) | C: Cloudflare quick tunnel ตัวเดียว (URL เปลี่ยนทุกครั้ง) | ได้ URL คงที่โดยไม่ต้องมีโดเมน ติดตั้งน้อยสุด (DQ4) | FR-25, FR-26, FR-28 |
-| DEC-06 | ผลงานอยู่ใน `live/workspace/public/<token>/` ที่ server สร้างให้แต่ละงาน ลิงก์ประกอบโดย server ไม่ใช่ agent สไลด์เป็น HTML ไฟล์เดียว | ให้ agent ตั้งชื่อ/URL เอง, .pptx | URL เดายาก (AC-FR-28.2) ไม่พึ่งว่า agent จะเขียน URL ถูก (DQ5) | FR-25, FR-26, FR-28 |
-| DEC-07 | ข้อความความคืบหน้า server สร้างเองจากชื่อ tool ใน stream (`search_web`→"กำลังค้นข้อมูล" ฯลฯ) ไม่เกิน 2 ครั้งต่องาน | ให้ agent เขียนเอง | ทดสอบอัตโนมัติได้ ไม่ขึ้นกับว่า AI เขียนอะไร (DQ10) | FR-15, FR-20 |
-| DEC-08 | คำตอบสุดท้ายผ่านตัวทำความสะอาด (`sanitize`): ลบ markdown, ลบพาธเครื่อง, ตรวจความยาว ≤ 1,000 (เกินให้ agent ย่อ 1 ครั้ง ถ้ายังเกินให้ตัด) | เชื่อ prompt อย่างเดียว | พบว่า agy ตอบเป็น markdown มีพาธเครื่อง (DQ9) | FR-16, FR-19, FR-30 |
-| DEC-09 | ตอบรับด้วย reply token (ฟรี) ที่เหลือใช้ push ถ้า reply ล้มเหลวให้ตอบรับด้วย push **จับเวลาตั้งแต่ server รับ webhook** และบันทึก `webhook_received_at`, `ack_sent_at`, `ack_channel` ของทุกงาน เพื่อให้รู้ว่าตอบทันช่วง reply ไหม (ตอบช้า = กลายเป็น push = กินโควตา) | เก็บ token ไว้ตอบผลสุดท้าย | token ใช้ครั้งเดียวและอายุสั้น (DQ13) การตอบทันช่วง reply สำคัญต่อโควตา | FR-14, FR-20 |
-| DEC-10 | สถานะงานอยู่ใน SQLite ตอน server เริ่มให้งานค้างเป็นล้มและขอโทษ 1 ข้อความ ไม่ทำซ้ำเอง | ทำต่อให้อัตโนมัติ | กันงานซ้ำ/ผลซ้ำ (DQ11) | FR-19.7 |
-| DEC-11 | ยุติงานเกินเวลาด้วย timer ของ server และ `taskkill /T /F` ทั้งต้นไม้ process | `--print-timeout` ของ agy | เอกสารไม่ชัดว่าบังคับได้จริง และ agy เปิด process ลูกได้ (DQ12) | FR-17 |
-| DEC-12 | ลบข้อมูลด้วย `npm run purge` ลบ `live/` และลบเฉพาะ conversation ที่บอทสร้างในที่เก็บของ agy | ลบทั้งที่เก็บ agy | ที่เก็บ agy เป็นของใช้ส่วนตัวของเจ้าของเครื่องด้วย (DQ6) | FR-09 |
-| DEC-13 | ข้อความที่ส่งออกทั้งหมดผ่าน `outbox` (SQLite) ที่ retry เป็นระยะ | ส่งตรงและทิ้งถ้าล้ม | รองรับ push ล้ม/เน็ตหลุด/รีสตาร์ท (AC-FR-19.3, 19.4) | FR-19 |
-| DEC-14 | ชุดทดสอบสองชุด: `npm test` (webhook ปลอม + agy ปลอม + LINE API ปลอม) และ `npm run test:live` (agy จริง) | LINE จริงใน `[AUTO]` | รันซ้ำได้เร็ว ผลนิ่ง (DQ7, G-Q22) | ทุก AC |
+| DEC-01 | Node.js 22 (ESM) + `node:sqlite` + `node:test` ไม่มีขั้น build **เพิ่ม dependency 2 ตัว: `ws` (WebSocket) และ `qrcode` (สร้าง QR เป็น SVG)** | เขียน WebSocket/QR เอง, framework (Express ฯลฯ) | ไม่มี WebSocket ใน Node 22 ฝั่ง server; QR เขียนเองเสี่ยงและเสียเวลา; ที่เหลือใช้ `node:http` เอง | ทุกข้อ |
+| DEC-02 | server ฟัง `127.0.0.1` ทางเข้าสาธารณะมาจาก tunnel เท่านั้น | เปิดพอร์ตตรง | ลดพื้นผิวโจมตี | NFR-03 |
+| DEC-03 | เรียก agy ใหม่ทุกงาน: `agy -p <prompt> --output-format stream-json [--conversation <slot>] --dangerously-skip-permissions` ปิด stdin (คงจากฉบับเดิม) | process ค้างไว้ | kill ตอนเกินเวลาได้ ไม่เสีย session | FR-13, 17, 21 |
+| DEC-04 | ชั้น 2 ใช้ agy warm แบบ stream-json (คงเดิม) รีสตาร์ททุก 20 ข้อความ กฎสำรองเมื่อล้ม (DEC-15) | เรียกใหม่ทุกข้อความ | warm เร็วกว่าราว 3–6 วินาที | FR-11, 14 |
+| DEC-05 | **ทางเข้าสาธารณะ: Cloudflare quick tunnel** (`cloudflared tunnel --url http://127.0.0.1:<port>`) URL สุ่มใหม่ทุกครั้ง ตั้ง `PUBLIC_BASE_URL` ตาม URL ที่ได้ | ngrok ฟรี (หน้าเตือน, โควตา request) | ไม่ต้องมีบัญชี ไม่มีหน้าเตือน เหมาะกับวันเดียว แลกกับ URL เปลี่ยนทุกครั้ง (FR-28.4 บังคับให้มีขั้นตอนก่อนเดโม) | FR-39, 28 |
+| DEC-06 | **สล็อต conversation 3 อัน** (`slot 0..2`): แต่ละงานจองสล็อตว่างหนึ่งอันตลอดอายุงาน ใช้ `--conversation` ของสล็อตนั้น (สล็อตที่ยังไม่มี id ให้เปิดใหม่และจำ id) ไม่มีงานสองงานใช้สล็อตเดียวกันพร้อมกัน บริบทหลักมาจาก store ทุกครั้ง (DEC-20) ไม่พึ่งความจำของ conversation | conversation เดียวร่วมกัน (ประวัติหาย ตามผลทดลอง), แยก conversation ใหม่ทุกงาน | คงความต่อเนื่องบางส่วน (ถูกจำกัดเพราะสล็อตสลับกัน) โดยไม่ชนกัน ผู้ใช้เห็นความต่อเนื่องจากบริบทแชทอยู่แล้ว (FR-21.1/21.5) | FR-18, 21 |
+| DEC-07 | **ตัดสภาพแวดล้อมของ agy**: ส่ง env ให้ agy เท่าที่จำเป็น (ลบตัวแปรลับทั้งหมดของโปรเจกต์ เช่น ที่ขึ้นต้น `PISOM_SECRET_` หรืออยู่ใน `.env`) ตั้ง `cwd` เป็น `live/workspace/` และ prompt สั่งให้ทำเฉพาะในโฟลเดอร์ แต่ **ไม่มีระบบบังคับ** (ตามผลทดลอง OQ-10) | `--sandbox`, `--add-dir` (ไม่จำกัด) | agy ไม่มีกลไกจำกัดที่ใช้ได้จริง ต้องยอมรับ R-2 และบอกผู้ฟัง | FR-22, I-6.6 |
+| DEC-08 | ผลงานอยู่ใน `live/workspace/public/<token>/` ที่ server สร้างให้แต่ละงาน ลิงก์ประกอบโดย server สไลด์เป็น HTML ไฟล์เดียว (คงเดิม) | ให้ agent ตั้งชื่อเอง | URL เดายาก | FR-25, 26, 28 |
+| DEC-09 | ข้อความความคืบหน้า server สร้างเองจากชื่อ tool ใน stream ไม่เกิน 2 ครั้งต่องาน (คงเดิม) | ให้ agent เขียนเอง | ทดสอบอัตโนมัติได้ | FR-15 |
+| DEC-10 | คำตอบสุดท้ายผ่าน `sanitize` (ลบ markdown, พาธเครื่อง, ความยาว ≤ 1,000) คงเดิม ฟองข้อความของเว็บแชทแสดงข้อความล้วน ไม่แปลง markdown | แสดง markdown | ตรงกับ AC-FR-16.2 และปลอดภัยต่อ XSS | FR-16, 30, 38.6 |
+| DEC-11 | สถานะงานอยู่ใน SQLite ตอน server เริ่ม งานค้างเป็นล้ม ขอโทษ 1 ข้อความ (คงเดิม) | ทำต่อ | กันงานซ้ำ | FR-19.7 |
+| DEC-12 | ยุติงานเกินเวลาด้วย timer + `taskkill /T /F` (คงเดิม) | `--print-timeout` | เชื่อถือได้กว่า | FR-17 |
+| DEC-13 | ลบข้อมูลด้วย `npm run purge` ลบ `live/` (รวมรูปอัปโหลด) และเฉพาะ conversation ที่บอทสร้าง (คงเดิม) | ลบทั้งที่เก็บ agy | ที่เก็บ agy เป็นของเจ้าของเครื่อง | FR-09 |
+| DEC-14 | ชุดทดสอบ: `npm test` = client ปลอม (WebSocket/HTTP) + agy ปลอม, `npm run test:live` = agy จริง | LINE/เบราว์เซอร์จริงใน `[AUTO]` | รันซ้ำได้ ผลนิ่ง | ทุก AC |
+| DEC-15 | **หน้าเว็บเป็นไฟล์สถิตไฟล์เดียว** (`public-ui/index.html` + css/js ไม่มี framework, ไม่มี build) เขียนด้วย vanilla JS ชุดสีและรูปแบบฟองตาม LINE | React/Vue + build | 1 วัน ไม่ต้องมีขั้น build, แก้ได้เร็ว, ตรวจ XSS ง่าย (ใช้ `textContent`) | FR-38 |
+| DEC-16 | **ตัวตนผู้ใช้ = `clientId` สุ่ม** (UUID v4 เก็บใน localStorage) ใช้เป็นทั้งตัวระบุและ token ลับของ session ส่งตอน join; server จับคู่ `clientId → ชื่อ` ใน store | บัญชี/รหัสผ่าน | เข้าซ้ำได้ชื่อเดิม (FR-06.4) ปลอมเป็นคนอื่นไม่ได้นอกจากเดา UUID (FR-07) ไม่มีระบบสมัคร | FR-06, 07 |
+| DEC-17 | **เลขลำดับข้อความ `seq`** (จำนวนเต็มเพิ่มต่อเนื่องที่ server กำหนด) ใช้เรียงข้อความ ใช้ดึงข้อความที่พลาดตอนเชื่อมต่อใหม่ (`since=<seq>`) และใช้เป็นฐานของ "อ่านแล้ว" | ใช้เวลา | เวลาชนกันได้ `seq` ไม่มีทางซ้ำ | FR-01.4, 32.3, 36 |
 
-## 3. โครงโปรเจกต์
+## 4. โครงโปรเจกต์
 
 ```
 PiSom/
   src/
-    index.js          # เริ่ม server, ประกอบโมดูล, กู้งานค้าง
-    config.js         # อ่าน .env
-    webhook.js        # ตรวจ signature, กรอง groupId, เก็บ, ตอบ 200
-    store.js          # SQLite: messages, jobs, outbox, state
-    trigger.js        # ชั้น 1 (keyword/@mention/reply)
-    classifier.js     # ชั้น 2: agy warm, ตัดสินทีละข้อความ
-    queue.js          # คิวทีละงาน ลิมิต 3
-    runner.js         # สั่ง agy, อ่าน stream, timeout, kill
-    agy.js            # สร้างคำสั่ง/parse event ของ agy
-    context.js        # สร้าง prompt + chat/<วัน>.md
-    sanitize.js       # ลบ markdown/พาธ/ตรวจความยาว
-    progress.js       # แปลง tool → ข้อความไทย + ตัวจับเวลา
-    line.js           # reply/push/ดาวน์โหลดรูป/ชื่อสมาชิก
-    outbox.js         # คิวส่งข้อความและ retry
-    web.js            # ให้บริการ /s/<token>/ และ /hook
-    purge.js          # ลบข้อมูลหลังเดโม
-  prompts/            # system.md, classifier.md (ติดตาม git)
-  test/
-    unit/  integration/  agy-real/
-    fixtures/         # ชุดข้อความ trigger, สคริปต์แชท D1–D4, รูปทดสอบ
-    stubs/agy-stub.js # agy ปลอม
-    tools/fake-line.js# LINE API ปลอม + ตัวยิง webhook ที่เซ็นแล้ว
-  live/               # ทุกอย่างที่เกิดจากการใช้งานจริง (.gitignore): store.sqlite, images, workspace/, logs/
-  .env  .env.example  # .env ไม่เข้า git
-  docs/
+    index.js        # เริ่ม server, ประกอบโมดูล, กู้งานค้าง
+    config.js       # อ่าน .env
+    http.js         # เส้นทาง HTTP: หน้าแชท, /share, /upload, /s/<token>/, upgrade /ws
+    hub.js          # WebSocket: join, send, unsend, read, กระจาย, catch-up, botSay
+    members.js      # ชื่อ ↔ clientId, ตั้งชื่อไม่ซ้ำ, สถานะอ่าน
+    store.js        # SQLite: messages, members, jobs, state, artifacts
+    trigger.js      # ชั้น 1 (keyword/mention/reply)
+    classifier.js   # ชั้น 2: agy warm
+    queue.js        # รัน 3 พร้อมกัน รอ 5 ต่อคนละ 1 งาน
+    slots.js        # จอง/คืนสล็อต conversation
+    runner.js       # สั่ง agy, อ่าน stream, timeout, kill
+    agy.js          # สร้างคำสั่ง/parse event, agyEnv (DEC-07)
+    context.js      # prompt + chat/<วัน>.md
+    sanitize.js  progress.js  web.js  purge.js  qr.js
+  ui/               # index.html, app.js, style.css (หน้าแชท), share.html
+  prompts/          # system.md, classifier.md
+  test/             # unit/ integration/ agy-real/ fixtures/ stubs/ tools/ (fake client แทน fake-line)
+  live/             # .gitignore: store.sqlite, uploads/, workspace/, logs/
 ```
 
-โฟลเดอร์ `live/` เก็บ **ข้อความที่ได้รับจาก LINE และผลงานที่ agent สร้าง** ทั้งหมดไว้ที่เดียว (ตามที่เจ้าของโปรเจกต์ต้องการ) อยู่ใน `.gitignore` เพราะมีเนื้อหาแชท ที่ตั้งกำหนดด้วย `LIVE_DIR` ใน `.env` (ค่าเริ่มต้น `./live`) ชุดทดสอบใช้โฟลเดอร์ชั่วคราวแทน ไม่เขียนลง `live/` จริง `npm run purge` ลบ `live/` ทั้งโฟลเดอร์
+โครงภายใต้ `live/workspace/`: `chat/YYYY-MM-DD.md`, `chat/img/<messageId>.<นามสกุล>`, `public/<token>/...`, `work/`
 
-```
-live/
-  store.sqlite          # ข้อความ งาน outbox
-  logs/
-  workspace/            # cwd ของ agent
-```
+## 5. โมดูลและความรับผิดชอบ
 
-โครงภายใต้ `live/workspace/` (cwd ของ agent):
-
-```
-chat/YYYY-MM-DD.md      # แชทของแต่ละวัน สร้างจาก store ทุกครั้งที่เรียก
-chat/img/<messageId>.jpg
-public/<token>/...      # ผลงาน (ให้บริการที่ /s/<token>/)
-work/                   # ไฟล์ชั่วคราว
-```
-
-## 4. โมดูลและความรับผิดชอบ
-
-| โมดูล | หน้าที่ | FR/NFR ที่รองรับ |
+| โมดูล | หน้าที่ | FR/NFR |
 |---|---|---|
-| webhook | ตรวจ `x-line-signature` (HMAC-SHA256 ของ raw body), ทิ้งกลุ่มอื่น/แชทส่วนตัว, เก็บ, สั่งโหลดรูป, จัดการ `unsend`/`join`, ตอบ 200 | FR-01,02,03,05,06,07,08, NFR-01 |
-| store | ตาราง `messages`, `jobs`, `outbox`, `state` เรียงตามเวลา event กันซ้ำด้วย message id | FR-01, FR-05, NFR-02 |
-| trigger | ชั้น 1: มี "พี่ส้ม"/"ส้ม" หรือ @mention บอท (`mention.isSelf`) หรือ reply ข้อความของบอท (ตรวจ `quotedMessageId` กับ id ข้อความที่บอทส่ง) | FR-10 |
-| classifier | ชั้น 2: ส่งข้อความพร้อมข้อความก่อนหน้า 5 ข้อความให้ agy warm ได้ผล `addressed: true/false` | FR-11 |
-| queue | สูงสุด 3 งาน (กำลังทำ + รอ) FIFO ตอบลำดับที่ | FR-18 |
-| runner + agy | สั่ง agy, อ่าน `init`/`step_update`/`result`, จับ timeout, kill, แยกประเภท error | FR-13,17,19,21,22 |
-| context | สร้าง prompt และไฟล์แชทรายวัน แนบข้อความใหม่ตั้งแต่งานก่อน | FR-04, FR-22, FR-24 |
-| sanitize | ทำความสะอาดคำตอบ | FR-16.2, FR-30.3-30.4, AC-FR-19.5 |
-| progress | ข้อความความคืบหน้า | FR-15, FR-20 |
-| line + outbox | ส่ง reply/push, retry, เก็บ id ข้อความที่บอทส่ง | FR-14, FR-19, FR-20 |
-| web | ให้บริการไฟล์ใต้ `public/` เฉพาะ GET กันออกนอกโฟลเดอร์ ไม่แสดงรายการไฟล์ | FR-25,26,28 |
-| purge | ลบข้อมูลและรายงาน | FR-09 |
+| http | เสิร์ฟหน้าแชทและ `/share`, `POST /upload` (ตรวจ session, ชนิด/ขนาดรูป ≤ 10 MB), `GET /s/…` ผลงาน, upgrade เป็น `/ws` | FR-02, 38, 39 |
+| hub | รับ `join/send/unsend/read` ตรวจ session ก่อนทุกครั้ง, เก็บ, ยืนยัน, กระจายให้ทุก client, catch-up ตาม `seq`, `botSay` | FR-01, 05, 06, 07, 08, 32–37, NFR-01 |
+| members | ตั้งชื่อ (1–30 ตัวอักษร, ห้าม "พี่ส้ม", ซ้ำต่อเลข "ชื่อ 2"), จับคู่ clientId, `read_upto` | FR-06, 36 |
+| store | `messages`, `members`, `jobs`, `state`, `artifacts` | FR-01, 05, 37, NFR-02 |
+| trigger | ชั้น 1: "พี่ส้ม"/"ส้ม" หรือ mention พี่ส้ม (ข้อมูล `mentions` ไม่ใช่แค่ข้อความ) หรือ reply ข้อความของพี่ส้ม | FR-10, 33.2 |
+| classifier | ชั้น 2: ตัดสิน YES/NO ด้วย agy warm, กฎสำรอง DEC-15 เดิม (เปลี่ยนเป็น DEC-18) | FR-11 |
+| queue | รัน 3 งานพร้อมกัน, FIFO, รอสูงสุด 5, 1 งานค้างต่อคน | FR-18 |
+| slots | จองสล็อต conversation (DEC-06) เก็บ id ใน `state` | FR-21 |
+| runner + agy | สั่ง agy ตามสล็อต, ความคืบหน้า, timeout, kill, ส่งผลผ่าน `botSay` โดยอ้างอิงข้อความคำสั่ง (`reply_to`) | FR-13, 15–17, 19, 22 |
+| context | prompt + ไฟล์แชทรายวัน | FR-04, 22, 24 |
+| sanitize / progress / web / purge | คงจากเดิม (purge เพิ่มลบ `uploads/`) | FR-09, 15, 16, 28, 30 |
+| qr | สร้าง SVG ของ QR จากลิงก์เข้ากลุ่ม | FR-39.1 |
+| ui | หน้าแชทแบบ LINE (ฟอง ซ้าย-ขวา อวาตาร์ เวลา เส้นแบ่งวัน ตัวเลือก emoji/สติกเกอร์ @mention เมนู reply/unsend อ่านแล้ว) | FR-33–38 |
 
-## 5. โมเดลข้อมูล (SQLite `live/store.sqlite`)
+## 6. โมเดลข้อมูล (SQLite `live/store.sqlite`)
 
 | ตาราง | คอลัมน์หลัก | หมายเหตุ |
 |---|---|---|
-| `messages` | `id` (LINE message id), `ts` (เวลา event), `sender_id`, `sender_name`, `kind` (`text`/`image`/`sticker`/`file`/`audio`/`video`/`bot`), `text`, `file_path`, `quoted_id`, `is_bot` | ไม่ซ้ำด้วย `id` ลบแถวเมื่อ unsend; ข้อความของบอทเก็บด้วย (`is_bot`) เพื่อให้เห็นบริบทและตรวจ reply |
-| `jobs` | `id`, `message_id`, `status` (`queued`/`running`/`done`/`failed`), `webhook_received_at`, `ack_sent_at`, `ack_channel` (`reply`/`push`), `created_at`, `started_at`, `finished_at`, `conversation_id`, `error`, `artifact_token`, `push_count` | งานค้างตอนเริ่ม server → `failed` |
-| `outbox` | `id`, `kind` (`reply`/`push`), `reply_token`, `text`, `status`, `attempts`, `next_at`, `job_id` | retry ทุก 15 วินาที สูงสุด 10 นาที |
-| `state` | `key`, `value` | เก็บ `conversation_id` ของกลุ่ม, รายการ conversation id ทั้งหมดที่บอทสร้าง (ให้ purge) |
-| `artifacts` | `token`, `job_id`, `title`, `created_at` | รายการผลงาน บอก agent ตอนสั่งต่อ (FR-22.2) |
+| `messages` | `seq` (PK autoincrement), `id` (uuid ของข้อความ), `cmid` (client message id, unique ต่อ sender), `ts`, `sender_id` (clientId หรือ `bot`), `sender_name`, `kind` (`text`/`image`/`sticker`/`system`/`bot`), `text`, `sticker_id`, `file_path`, `reply_to` (id), `mentions` (JSON รายชื่อ), `is_bot`, `unsent` (0/1) | เมื่อ unsend: ลบ `text`/ไฟล์ ตั้ง `unsent=1` เก็บแถวไว้ให้ client แสดง "ยกเลิกข้อความแล้ว" และไม่ปรากฏในบริบท agent |
+| `members` | `client_id` (PK, ลับ), `name` (unique), `joined_at`, `read_upto` (seq) | ไม่มีพี่ส้มในตารางนี้ (สมาชิกพิเศษตายตัว) |
+| `jobs` | `id`, `message_id`, `member`, `status` (`queued`/`running`/`done`/`failed`), `received_at`, `ack_at`, `slot`, `created_at`, `started_at`, `finished_at`, `error`, `artifact_token` | งานค้างตอนเริ่ม → `failed` |
+| `state` | `key`, `value` | รายการ conversation id ของสล็อต (ให้ purge) |
+| `artifacts` | `token`, `job_id`, `title`, `created_at` | รายการผลงาน |
 
-ชื่อสมาชิกดึงจาก LINE (`group member profile`) แล้วเก็บชั่วคราวใน `messages.sender_name`
+จำนวน "อ่านแล้ว" ของข้อความ M = จำนวนสมาชิก (ไม่รวมผู้ส่งและพี่ส้ม) ที่ `read_upto >= M.seq` (คำนวณตอนส่ง ไม่เก็บซ้ำ)
 
-## 6. ลำดับการทำงานหลัก
+## 7. โปรโตคอล
 
-### 6.1 ข้อความเข้า → เก็บ → ตัดสิน → งาน
+### 7.1 HTTP
+| เส้นทาง | หน้าที่ |
+|---|---|
+| `GET /` | หน้าแชท (ไฟล์สถิต ไม่มีข้อมูลแชท) |
+| `GET /share` | หน้าที่แสดงลิงก์เข้ากลุ่ม (`PUBLIC_BASE_URL`) และรูป QR (SVG) |
+| `POST /upload` | header `x-client-id`, `x-cmid`, `content-type: image/*` body = ไฟล์ ตรวจ session, ชนิดจากเนื้อไฟล์ (magic bytes), ขนาด ≤ 10 MB สำเร็จแล้วสร้างข้อความชนิด `image` เหมือนการ send |
+| `GET /files/<messageId>` | ส่งรูปที่อัปโหลด (ต้องมี `x-client-id` หรือ `?c=<clientId>` ที่ถูกต้อง เพราะ id ข้อความเดายาก) |
+| `GET /s/<token>/…` | ผลงาน (คงเดิม) |
+| `GET /ws` (upgrade) | WebSocket |
+
+### 7.2 WebSocket (JSON ต่อข้อความ)
+Client → server
+
+| `t` | ฟิลด์ | ความหมาย |
+|---|---|---|
+| `join` | `clientId`, `name?`, `since?` | ครั้งแรกต้องมี `name`; กลับมาใช้ `clientId` เดิม (ไม่ต้องมี `name`) `since` = seq ล่าสุดที่มี |
+| `send` | `cmid`, `kind` (`text`/`sticker`), `text`/`stickerId`, `mentions[]`, `replyTo?` | |
+| `unsend` | `id` | เฉพาะเจ้าของ |
+| `read` | `upTo` (seq) | |
+
+Server → client
+
+| `t` | ฟิลด์ |
+|---|---|
+| `joined` | `you`, `members[]`, `messages[]` (ทั้งหมดถ้าไม่มี `since`, ไม่งั้นเฉพาะที่ใหม่กว่า), `reads` (`seq → จำนวน`) |
+| `msg` | ข้อความ (รวม echo ของผู้ส่งและข้อความพี่ส้ม/ระบบ) พร้อม `replyPreview` (≤ 100 ตัวอักษร + ชื่อ) |
+| `ack` | `cmid`, `id`, `seq` |
+| `unsent` | `id` |
+| `reads` | `{seq: จำนวน}` เฉพาะที่เปลี่ยน |
+| `error` | `code`, `message` (เช่น `bad_name`, `not_joined`, `not_owner`, `bad_sticker`, `queue_full`) |
+
+ก่อน `join` สำเร็จ ทุก `t` อื่นถูกปฏิเสธ (`not_joined`) และไม่ส่งข้อมูลกลุ่มใดๆ (AC-FR-06.5/06.6) ข้อความจาก client **ไม่มีฟิลด์ชื่อผู้ส่ง** ชื่อมาจาก session เสมอ (AC-FR-07.1)
+
+## 8. ลำดับการทำงานหลัก
 
 ```mermaid
 sequenceDiagram
-    participant L as LINE
-    participant W as webhook
+    participant C as client
+    participant H as hub
     participant S as store
     participant T as trigger/classifier
     participant Q as queue
     participant R as runner
     participant A as agy
-    participant O as outbox
-    L->>W: POST /hook (signature)
-    W->>W: ตรวจ signature, กรอง groupId
-    W->>S: เก็บข้อความ (รูปโหลดทันที)
-    W-->>L: 200
-    W->>T: ชั้น 1
-    alt ไม่ผ่านชั้น 1
-        T-->>W: เงียบ (เก็บแล้ว)
-    else @mention/reply
-        T->>Q: เข้าคิว
-    else มีคำว่า ส้ม
-        T->>T: ชั้น 2 (agy warm)
-        alt addressed = false
-            T-->>W: เงียบ
-        else addressed = true
-            T->>Q: เข้าคิว
+    C->>H: send {cmid, text, mentions, replyTo}
+    H->>S: เก็บ (seq ใหม่)
+    H-->>C: ack
+    H-->>C: msg (กระจายทุก client รวมผู้ส่ง)
+    H->>T: ชั้น 1 (ชั้น 2 ถ้ามีคำว่า ส้ม)
+    alt เงียบ
+        T-->>H: ไม่ทำอะไร
+    else ถูกเรียก
+        T->>Q: submit (ผู้สั่ง, ข้อความ)
+        alt คิวเต็ม / ผู้สั่งมีงานค้าง
+            Q-->>H: botSay ขอโทษ/ให้รอ
+        else รับ
+            Q-->>H: botSay ตอบรับ (+ ลำดับคิวถ้าต้องรอ)
+            Q->>R: เมื่อมีที่ว่าง (จองสล็อต)
+            R->>A: spawn agy -p ... --conversation slot
+            A-->>R: step_update
+            R-->>H: botSay ความคืบหน้า (≤ 2)
+            A-->>R: result
+            R->>R: sanitize, ต่อลิงก์ผลงาน
+            R-->>H: botSay ผลลัพธ์ (reply_to = ข้อความสั่ง) แล้วคืนสล็อต
         end
     end
-    Q->>O: ตอบรับ (reply) / รับคิวลำดับ N
-    Q->>R: ถึงคิว
-    R->>A: spawn agy -p ... --conversation
-    A-->>R: step_update (tool_name)
-    R->>O: ความคืบหน้า (push) เมื่อเกิน 30 วิ ไม่เกิน 2 ครั้ง
-    A-->>R: result
-    R->>R: sanitize, ประกอบลิงก์ผลงาน
-    R->>O: ผลสุดท้าย (push)
 ```
 
-ถ้าชั้น 2 ล้มเหลวหรือเกิน 20 วินาที (DEC-15 ใน §11) ใช้กฎสำรอง: ข้อความที่ขึ้นต้นด้วย "ส้ม"/"พี่ส้ม" (ไม่รวมคำต่อท้ายเช่น "ส้มตำ") ถือว่าเรียก ที่เหลือเงียบ
+ชั้น 2 ล้ม/เกิน 20 วินาที ใช้กฎสำรอง DEC-18 ถ้าชั้น 2 ล้มเหลว
 
-### 6.2 การเรียก agy
+### 8.1 การเรียก agy
+- คำสั่ง/event/timeout/kill คงตามฉบับเดิม (`src/agy.js`, `src/runner.js`) ต่างเฉพาะ: `--conversation` มาจากสล็อต, `agyEnv` ตัด secret ตาม DEC-07, ผลลัพธ์ส่งผ่าน `botSay` ไม่ใช่ outbox
+- ต่อ conversation ของสล็อตไม่ได้: เปิดใหม่ 1 ครั้งแล้วแจ้งสั้นๆ (FR-21.2)
 
-- คำสั่ง: `agy -p <prompt> --output-format stream-json --dangerously-skip-permissions [--conversation <id>]` ตั้ง `cwd` เป็น `live/workspace/` และปิด stdin (เลี่ยงบั๊ก stdin ค้างใน issue #76) ตั้ง env `AGY_CLI_AUTO_COMPACT_OVERRIDE=80%` (FR-21.3)
-- งานแรกของกลุ่มไม่มี `--conversation` ดึง `conversation_id` จาก event `init` เก็บใน `state`
-- ถ้าต่อ conversation เดิมไม่ได้ ให้ลองใหม่ 1 ครั้งโดยไม่ใช้ `--conversation` แล้วแจ้งในกลุ่มสั้นๆ (FR-21.2)
-- event ที่ใช้: `init` (conversation_id), `step_update` (`step_type=tool`, `tool_name` → ความคืบหน้า), `result` (`status`, `response`, `error`)
-- แยก error ตาม `result.status` และ exit code: `ERROR`/exit ≠ 0, ข้อความที่บอกว่าโควตาหมด, เกินเวลา, ไม่มี output
-- ยุติ: เมื่อครบ 10 นาที ใช้ `taskkill /PID <pid> /T /F` แล้วตรวจไม่มี process ค้าง (FR-17.2)
+### 8.2 พรอมต์ของงานหลัก
+คงโครงเดิม (ตัวตน, ข้อห้าม 3 ข้อ, กติกาคำตอบ, สภาพแวดล้อม, ข้อความใหม่ + รายการผลงาน, คำสั่งจริง) เปลี่ยน: เรียกที่ประชุมว่า "กลุ่มแชทแบบ LINE", ใส่ข้อความ reply/mention/สติกเกอร์ในบริบทเป็น `[ตอบกลับ <ชื่อ>: …]`, `@ชื่อ`, `[สติกเกอร์: ชื่อ]`, `[รูปภาพ: chat/img/…]`
 
-### 6.3 ตัวอย่างรูปแบบ prompt ของงานหลัก
+## 9. ทางเข้าสาธารณะ ความปลอดภัย และการลบ
 
-ประกอบจากส่วนต่อไปนี้ตามลำดับ (ข้อความในไฟล์ `prompts/system.md` ติดตามด้วย git)
-1. ตัวตนและน้ำเสียงของพี่ส้ม (ไทย สุภาพ เป็นกันเอง มุกอยู่ในข้อความ ไม่อยู่ในผลงาน I-4.3)
-2. ข้อห้าม 3 ข้อตาม I-8.1–8.3 (best-effort ตาม R-1)
-3. กติกาคำตอบ: ข้อความธรรมดา ไม่ใช้ markdown ไม่ใส่พาธเครื่อง ไม่เกิน 1,000 ตัวอักษร ถ้าทำไม่ได้ให้ขอโทษและบอกเหตุผลตรงๆ (I-4.2)
-4. สภาพแวดล้อม: ทำงานเฉพาะใน `live/workspace/`, ผลงานให้เขียนที่ `public/<token>/` ของงานนี้ (token ที่ server สร้างให้) สไลด์เป็น HTML ไฟล์เดียว, ไฟล์แชทอยู่ที่ `chat/<วันนี้>.md`, รูปอยู่ที่ `chat/img/`, วันและเวลาปัจจุบัน (Asia/Bangkok)
-5. ข้อความใหม่ตั้งแต่งานก่อน (ฝังตรงๆ ในข้อความ) และรายการผลงานเดิมพร้อมลิงก์
-6. คำสั่งจริง: ชื่อผู้สั่ง ข้อความ และไฟล์รูปที่แนบ (ถ้ามี)
+- เปิด tunnel: `cloudflared tunnel --url http://127.0.0.1:<port>` ได้ URL `https://xxxx.trycloudflare.com` ตั้งเป็น `PUBLIC_BASE_URL` แล้วเปิด `/share` เพื่อแสดงลิงก์และ QR บนจอแชร์ (FR-39) รายการตรวจก่อนเดโมต้องมีขั้นนี้ (AC-FR-28.4)
+- **ใครก็เข้าได้และสั่ง agent ได้ (R-2):** บรรเทาเท่าที่ทำได้ — (1) ไม่ส่ง secret ให้ agy (DEC-07, AC-FR-22.4) (2) หน้าเว็บแสดงข้อความด้วย `textContent` ไม่ใช้ `innerHTML` (AC-FR-38.6) (3) ตรวจชนิดไฟล์รูปจาก magic bytes, จำกัด 10 MB, จำกัดขนาด WebSocket message 64 KB (4) จำกัดอัตราส่ง 20 ข้อความต่อ 10 วินาทีต่อ client (**ผมตัดสินเอง** ดูส่วนที่ 10) (5) ผู้เดโมควรรัน agy โดยบัญชีที่ไม่ล็อกอินบริการสำคัญค้าง (บอกในรายการตรวจก่อนเดโม)
+- ไม่ log เนื้อหาแชท; log ซ่อน secret (NFR-03.2)
+- `unsend` ลบข้อความและไฟล์รูป (FR-05) แล้วสร้างไฟล์แชทรายวันใหม่ครั้งถัดไป
+- `npm run purge` เหมือนเดิม + ลบ `live/uploads/` + หยุด tunnel เอง (รายงานเตือน) ไฟล์ที่ agent สร้างนอกโฟลเดอร์ลบไม่ได้ (OQ-8)
 
-agent ไม่ต้องพิมพ์ URL ผลงาน server เป็นคนต่อท้ายลิงก์ให้จาก token (FR-25, FR-26) ส่วนลิงก์จากการค้นเว็บใช้ตามที่ agent ตอบ (FR-27)
-
-## 7. ตัวทำความสะอาดคำตอบ (`sanitize`)
-
-ลำดับ
-1. ลบ markdown ที่ LINE ไม่แสดง (`**`, `__`, `# `, ``` ` ``` , `[ข้อความ](ลิงก์)` → `ข้อความ: ลิงก์`)
-2. ลบพาธเครื่อง (`C:\...`, `file:///...`, ชื่อผู้ใช้เครื่อง) ทั้งในรูปลิงก์และข้อความ
-3. ตรวจความยาว ถ้าเกิน 1,000 ตัวอักษร ให้ runner ส่งคำขอย่อ 1 ครั้งผ่าน conversation เดิม ถ้ายังเกินให้ตัดและต่อท้าย "(ตัดข้อความแล้ว)"
-4. ต่อลิงก์ผลงาน (ถ้างานนี้สร้างผลงาน) เป็นบรรทัดท้าย
-
-## 8. ทางเข้าสาธารณะและลิงก์ผลงาน
-
-- ngrok dev domain ฟรี (`*.ngrok-free.dev`) ชี้มาที่ `127.0.0.1:<port>` ใช้ทั้ง `/hook` (webhook) และ `/s/<token>/...` (ผลงาน)
-- token ของผลงานสุ่มด้วย `crypto.randomBytes(24)` เข้ารหัส base64url ไม่เดาได้ (AC-FR-28.2)
-- `web` ตอบเฉพาะ GET ใต้ `/s/` กัน `..` ออกนอกโฟลเดอร์ ไม่แสดงรายการไฟล์ และกำหนดชนิดไฟล์ที่เหมาะสมให้ HTML/PDF/รูป
-- ถ้าบนมือถือเจอหน้าเตือนของ ngrok ก่อนเปิดลิงก์ ให้สลับเป็นทางเลือก A (ผลงานผ่าน Cloudflare quick tunnel) โดยเปลี่ยนแค่ `PUBLIC_BASE_URL_ARTIFACTS` ใน config
-- ปิดลิงก์หลังเดโม: หยุด tunnel และ `npm run purge` ลบไฟล์ (AC-FR-28.3)
-- รายการตรวจก่อนเดโมต้องมี: ตั้ง webhook URL ใน LINE console ให้ตรงกับโดเมนปัจจุบัน (AC-FR-28.4)
-
-## 9. ความเป็นส่วนตัวและการลบ
-
-- เก็บเฉพาะกลุ่ม `TARGET_GROUP_ID` ที่ตั้งใน `.env` ถ้ายังไม่ตั้ง ไม่เก็บอะไร แสดงแค่ `groupId` ที่เห็นใน log (FR-06.3, 06.4)
-- เมื่อ `join` ส่งข้อความแจ้งสมาชิก (ข้อความคงที่ใน config) ว่าข้อความและรูปถูกเก็บและส่งให้ AI จนจบเดโม ส่งเข้ากลุ่มใดก็ได้ที่บอทถูกเชิญ แต่ไม่เก็บอะไรจากกลุ่มอื่น (FR-08)
-- `unsend` ลบแถวใน `messages` และไฟล์รูป แล้วสร้างไฟล์แชทรายวันใหม่ครั้งถัดไปที่เรียก (FR-05)
-- log อยู่ที่ `live/logs/` ซ่อน secret และบันทึกแค่รหัสข้อความกับความยาว ไม่เก็บเนื้อหาแชทซ้ำ (NFR-03.2)
-- `npm run purge` (รันตอน server หยุด)
-  1. อ่านรายการ conversation id ที่บอทสร้างจาก `state`
-  2. ลบ `~/.gemini/antigravity-cli/conversations/<id>.db` และ `brain/<id>/` ของแต่ละ id
-  3. ลบแถวของ id นั้นใน `conversation_summaries.db` ทั้ง 3 ตาราง (`conversation_summaries`, `conversations_fts`, `conversation_parents` ตามคอลัมน์ `conversation_id`/`parent_id`)
-  4. ลบ `live/` ทั้งหมด
-  5. พิมพ์รายงานรายการที่ลบพร้อมจำนวน (AC-FR-09.2) ไม่แตะ conversation อื่นของเจ้าของเครื่อง
-- ข้อจำกัดที่ยอมรับ: ไฟล์ที่ agent สร้างนอก `live/workspace/` ลบอัตโนมัติไม่ได้ (OQ-8) ให้ prompt สั่งทำงานเฉพาะในโฟลเดอร์นี้ และรายการตรวจหลังเดโมให้คนไล่ดู
-
-## 10. การทดสอบ (โยงกับ AC)
-
-### 10.1 ชุดทดสอบ
-
-| ชุด | คำสั่ง | ใช้อะไร | ครอบ AC |
-|---|---|---|---|
-| unit | `npm test` | ฟังก์ชันล้วน (trigger ชั้น 1, sanitize, progress, signature, เรียงเวลา) | AC-FR-10.x, FR-16.2, FR-19.5 (ข้อความ error), FR-30.3-30.4, FR-07.x, FR-01.4-01.5 |
-| integration | `npm test` | server จริง + `fake-line` + `agy-stub` | AC-FR-01,02,03,04,05,06,08,09,10.3,11.3,12,13.1,14,15,16,17,18,19,20,21,22,23.1,24.2,28,29.1,30, NFR-01,02,03.2 (AC-FR-23.1 และ 11.3 ย้ายมาตรวจด้วย stub เพราะตรวจได้แน่นอน) |
-| agy จริง | `npm run test:live` | server จริง + `fake-line` + **agy จริง** | AC-FR-11.1-11.2, AC-FR-13.1, D1: FR-24.1-24.4, D2: FR-25.1-25.3, D3: FR-26.1-26.2, D4: FR-27.1-27.2 |
-| human | บันทึกที่คนตรวจ | ซ้อมจริงใน LINE | ทุก AC `[HUMAN]` |
-
-### 10.2 ตัวช่วยทดสอบ
-- `fake-line.js`: HTTP server ที่เลียนแบบ reply/push/content/profile ของ LINE บันทึกทุกการเรียกและฉีดความล้มเหลวได้ (token หมดอายุ, 429, หลุดการเชื่อมต่อ) กับตัวยิง webhook ที่เซ็น signature ด้วย secret ทดสอบ (server อ่าน base URL จาก `LINE_API_BASE`)
-- `agy-stub.js`: สคริปต์ Node ที่เลียนแบบ output ของ agy (`init`/`step_update`/`result`) โหมดที่ควบคุมด้วย argument/env: ตอบปกติ, ช้า, พร้อม step หลายตัว, ล้มเหลว, โควตาหมด, ค้าง (ไม่จบ), ต่อ conversation ไม่ได้, ตอบยาวเกิน, ตอบมีพาธเครื่องและ markdown
-- ชุดข้อความของ trigger, สคริปต์แชทและคำสั่งของ D1–D4, รูปทดสอบ เป็นไฟล์ใน `test/fixtures/` (ตายตัว ไม่สุ่ม)
-
-### 10.3 สัญญาที่ test คาดหวังจาก src (ต้องทำตามตอน Implement ถ้าจะเปลี่ยนให้แก้ test ก่อน)
-
-test เป็นผู้กำหนดรูปร่างของ src ที่ DESIGN ยังไม่ได้ลงรายละเอียด สรุปไว้ที่นี่เพื่อให้ตรวจได้
-
-| เรื่อง | สัญญา |
-|---|---|
-| จุดเริ่ม | `src/index.js` ส่งออก `startApp({env}) → Promise<{port, close({abandonJobs?})}>` `PORT=0` = สุ่มพอร์ต, ฟัง `127.0.0.1`, `close({abandonJobs:true})` จำลองดับกลางงาน (ฆ่า agy ที่รันอยู่ แต่ไม่แก้สถานะงานใน SQLite) |
-| ทางเข้า HTTP | `POST /hook` (signature ผิด → 4xx), `GET /s/<token>/...` |
-| config (env) | `PORT`, `LIVE_DIR`, `TARGET_GROUP_ID`, `LINE_CHANNEL_SECRET`, `LINE_CHANNEL_ACCESS_TOKEN`, `LINE_API_BASE` (ใช้ทั้ง api และ api-data), `PUBLIC_BASE_URL`, `AGY_BIN` (ค่าเริ่มต้น `agy`), `AGY_ARGS` (JSON array นำหน้า argument), `AGY_HOME` (ค่าเริ่มต้น `~/.gemini/antigravity-cli`, ใช้ตอน purge), `JOB_TIMEOUT_MS` (600000), `PROGRESS_FIRST_MS` (30000), `PROGRESS_GAP_MS` (60000), `OUTBOX_RETRY_MS` (15000), `OUTBOX_MAX_MS` (600000), `CLASSIFIER_TIMEOUT_MS` (20000) |
-| SQLite | ตามส่วนที่ 5: ตาราง `messages` (`id, ts, sender_id, sender_name, kind, text, file_path, quoted_id, is_bot`; `file_path` เป็นเส้นทางสัมพัทธ์กับ `live/workspace/` เช่น `chat/img/<messageId>.png`), `jobs` (`status, webhook_received_at, ack_sent_at, ack_channel, conversation_id` เวลาเป็น epoch ms) |
-| ไฟล์ | log อยู่ `live/logs/*` (มี groupId เมื่อยังไม่ตั้งค่า แต่ไม่มีเนื้อหาข้อความ/secret), แชทรายวัน `live/workspace/chat/YYYY-MM-DD.md` (Asia/Bangkok), ผลงาน `live/workspace/public/<token>/` |
-| ข้อความที่ส่ง | ข้อความแรกของงานคือตอบรับด้วย reply (ถ้าใช้ไม่ได้ใช้ push) ข้อความสุดท้ายคือผลลัพธ์ ที่อยู่ระหว่างกลางคือความคืบหน้า ข้อความคิวเต็มมีคำว่า "เต็ม" ข้อความรับคิวมีเลขลำดับและคำว่า "คิว" ข้อความขอโทษมีคำว่า "ขอโทษ" (error โควตามีคำว่า "โควตา", เกินเวลามีคำว่า "นาน" หรือ "เวลา") |
-| agy ปลอม (`test/stubs/agy-stub.js`) | เลียนแบบรูปแบบจริงของ agy 1.5.8 (ตรวจแล้ว): stdout เป็น NDJSON `{"event":"init","conversation_id"}`, `{"event":"step_update","step_update":{"step_type":"tool","tool_name"}}`, `{"event":"result","result":{"status","response","error"}}` งานหลักเรียก `-p <prompt> --output-format stream-json [--conversation id] --dangerously-skip-permissions` ชั้น 2 เรียก `--input-format stream-json --output-format stream-json -p= --effort low` (ต้องเขียน `-p=` ติดกัน) แล้วเขียน 1 บรรทัด `{"event":"user","message":{"content":"..."}}` ต่อข้อความทาง stdin อ่าน `result.response` เป็น `YES`/`NO` |
-| โมดูลที่ test หน่วยเรียก | `trigger.layer1(msg,{botMessageIds}) → 'none'\|'candidate'\|'direct'`; `webhook.verifySignature(raw,secret,header)`; `sanitize.{sanitize, finalize(text,{shorten}), describeError(raw,{secrets})}`; `store.openStore(path) → {addMessage, listMessages, deleteMessage, close}`; `context.{buildPrompt, renderChatDay}`; `queue.createQueue({max, runJob}) → {submit}`; `web.newToken()`; `progress.progressText(tool)`; `purge.purge({env}) → {messages, images, artifacts, conversations, text}` |
-
-### 10.4 หลักการ
-- test live ตรวจเฉพาะสิ่งที่เช็กได้แน่นอน (เงียบหรือไม่เงียบ, มีลิงก์, HTTP 200) ตามกลยุทธ์ใน REQUIREMENTS §1
-- ก่อนรันทดสอบครั้งแรก ต้องเห็น test ล้มก่อน (กฎ CLAUDE.md ขั้น 3)
-
-## 11. สิ่งที่ผมตัดสินเองระหว่างเขียน (ขอให้ตรวจ)
-
-ข้อต่อไปนี้ไม่ได้ผ่านการ grill โดยตรง ผมเติมเพื่อให้ design ครบ เป็นการตัดสินใจที่ย้อนกลับได้ ถ้าไม่เห็นด้วยบอกได้เลย
+## 10. สิ่งที่ผมตัดสินเองระหว่างเขียน (ขอให้ตรวจ)
 
 | รหัส | เรื่อง | ตัดสินใจ | เหตุผล |
 |---|---|---|---|
-| DEC-15 | ชั้น 2 ล้มเหลวหรือเกิน 20 วินาที | ใช้กฎสำรอง: ข้อความขึ้นต้นด้วย "ส้ม"/"พี่ส้ม" ถือว่าเรียก ที่เหลือเงียบ | กันกรณีเงียบหมดเมื่อชั้น 2 พัง โดยไม่เสี่ยงตอบพร่ำเพรื่อ |
-| DEC-16 | บริบทที่ให้ชั้น 2 | ข้อความที่จะตัดสิน + 5 ข้อความก่อนหน้า (ข้อความล้วน) | ให้ตัดสินกำกวมอย่าง "ส้มมาแล้วหรือยัง" ได้ |
-| DEC-17 | ข้อความของบอทเอง | เก็บเข้า store (`is_bot`) และอยู่ในไฟล์แชทรายวัน | ให้ agent เห็นว่าเคยตอบอะไร และเอา `id` ไปเทียบ `quotedMessageId` ตอนมี reply |
-| DEC-18 | ความจุคิว | นับรวมงานที่กำลังทำ (สูงสุด 3 งานที่ยังไม่จบ) | ตรงกับ AC-FR-18.3 |
-| DEC-19 | คิวหลังรีสตาร์ท | ไม่กู้ ตามข้อ DEC-10 | เหมือนกัน |
-| DEC-20 | ไฟล์แชทรายวัน | สร้างใหม่ทั้งหมดจาก store ทุกครั้งที่เรียก agy | ง่ายและตรงกับ unsend ปริมาณเดโมเล็ก |
-| DEC-21 | ความพยายามส่งซ้ำ (outbox) | ทุก 15 วินาที สูงสุด 10 นาที แล้วทิ้งและบันทึก log | ครอบ AC-FR-19.3-19.4 |
+| DEC-18 | ชั้น 2 ล้ม/เกิน 20 วินาที | กฎสำรองเดิม (ขึ้นต้น "ส้ม"/"พี่ส้ม" ตามเงื่อนไขที่กำหนด) | คงจากฉบับเดิม (เดิม DEC-15) |
+| DEC-19 | บริบทชั้น 2 | ข้อความที่ตัดสิน + 5 ข้อความก่อนหน้า | คงเดิม |
+| DEC-20 | ไฟล์แชทรายวัน | สร้างใหม่จาก store ทุกครั้งที่เรียก agy ข้ามข้อความ `unsent` และ `system` | ตรงกับ FR-05, 08.2 |
+| DEC-21 | เพดาน/อัตรา | จำกัดอัตราส่ง 20 ข้อความต่อ 10 วินาทีต่อ client เกินแล้วทิ้งพร้อม `error`; ความยาวข้อความ ≤ 2,000 ตัวอักษร | กันผู้เข้าร่วมกดรัวโดยไม่ตั้งใจ/ตั้งใจ ทำให้เครื่องล่ม (R-7) ไม่มีใน AC → ถ้าจะให้มี AC ต้องเพิ่มใน REQUIREMENTS ก่อน (ตอนนี้เป็นแค่การป้องกัน ไม่นับเป็นฟีเจอร์) |
+| DEC-22 | สติกเกอร์ชุดเล็ก | 12 อัน กำหนดเป็นตารางตายตัวในโค้ด (`id`, ชื่อไทย, emoji) | A-7 |
+| DEC-23 | ข้อความพี่ส้มกับ "อ่านแล้ว" | พี่ส้มไม่ถูกนับเป็นผู้อ่านและไม่แสดง "อ่านแล้ว" ใต้ข้อความของพี่ส้ม (เหมือนข้อความคนอื่น) | ตรงกับ AC-FR-36.2/36.5 |
+| DEC-24 | ผู้ที่หายไปนานเกินไป | ไม่มีการลบสมาชิกอัตโนมัติ (ชื่อถูกจองไว้จนจบเดโม) | เดโมวันเดียว ง่ายสุด |
 
-### ความเสี่ยงเรื่องเวลาตอบรับ (AC-FR-14.1 นับจากรับ webhook)
+### ความเสี่ยงเรื่องเวลาตอบรับ (AC-FR-14.1 นับจากรับข้อความ)
+ข้อความที่ต้องผ่านชั้น 2 ตอบรับได้ราว 3–6 วินาที (warm) / 9 วินาที (cold) ซึ่งเกือบชนเป้า 10 วินาที หากวัดจริงแล้วเกินมีทางแก้เดิม (ตอบรับก่อนเมื่อข้อความขึ้นต้นด้วย "ส้ม") ตอนนี้ยังไม่ทำ และ AC-FR-14.4 บันทึกเวลาไว้ให้ตัดสินใจ ตอนนี้งานรอคิวได้ ตัวเลข 10 วินาทีนับถึงข้อความตอบรับ ไม่ใช่ถึงเริ่มทำ
 
-ข้อความที่ต้องผ่านชั้น 2 ต้องรอ AI ตัดสินก่อนจึงตอบรับได้ วัดเบื้องต้นได้ราว 3–6 วินาทีแบบ warm และราว 9 วินาทีแบบ cold (ตัวอย่างน้อย) ซึ่งอาจเกือบชนเป้า 10 วินาที ถ้าวัดจริงแล้วเกิน มีทางแก้ที่ยังไม่ได้ตัดสิน (ให้เจ้าของโปรเจกต์เลือกหลังวัด): ข้อความที่มี "ส้ม" เป็นคำเดี่ยว (ไม่ใช่ "ส้มตำ" ฯลฯ) ในตำแหน่งต้นประโยค ให้ตอบรับทันทีโดยไม่รอชั้น 2 แล้วค่อยให้ชั้น 2 ตัดสินว่าจะทำงานต่อหรือเงียบ ราคาที่ต้องจ่ายคือมีโอกาสตอบรับผิดตัวเป็นครั้งคราว (reply ฟรี แต่รบกวนแชท) ตอนนี้ **ยังไม่ทำ** ตามที่ระบุใน AC-FR-14.1 เดิม และ DEC-09 เก็บข้อมูลเวลาไว้ให้ตัดสินใจ
+## 11. ข้อที่ยังไม่ยืนยัน (ต้องตรวจในขั้น Test/Implement/Verify)
 
-## 12. ข้อที่ยังไม่ยืนยัน (ต้องตรวจในขั้น Test/Implement)
+1. **OQ-11 Cloudflare quick tunnel + WebSocket บนมือถือ**: ยังไม่ได้ทดลอง (ต้องติดตั้ง `cloudflared`) ต้องทดสอบก่อนเดโมด้วยมือถือบนเครือข่ายมือถือ และเตรียมแผนสำรอง: ถ้า WebSocket ไม่เสถียร ให้ client ถอยไปใช้ long-polling บน HTTP (ยังไม่ทำ ถ้าต้องทำเพิ่ม AC ก่อน)
+2. **OQ-12 งานหนัก 3 งานพร้อมกัน** (สร้างเว็บ + สไลด์ + ค้นเว็บพร้อมกัน) ความเร็วและโควตา วัดในขั้น Verify
+3. **OQ-10** ปิดแล้วด้านการทดลอง: agy จำกัดโฟลเดอร์ไม่ได้ → I-6.6 ทำแค่ระดับ prompt ตาม R-2 (ผู้ใช้ต้องยอมรับข้อจำกัดนี้เมื่ออนุมัติ design)
+4. **จำนวนผู้เข้าพร้อมกัน** ที่เครื่องและ tunnel รับได้ (ลิมิต request ของ quick tunnel ไม่ยืนยัน) ตรวจก่อนเดโมโดยจำลอง 20–30 connection
+5. ข้อความ error ของ agy ตอนโควตาหมด/ต่อ conversation ไม่ได้ (เหมือนฉบับเดิม)
+6. `AGY_CLI_AUTO_COMPACT_OVERRIDE` มีผลในโหมด `-p` ไหม (ตรวจด้วย AC-FR-21.4 `[HUMAN]`)
+7. ความเร็วชั้น 2 แบบ warm ด้วยข้อความจริง
+8. OQ-2, OQ-8 ยังเปิดอยู่
 
-1. **reply token** อายุราว 1 นาทีหรือไม่ และ AI ตอบทันไหม (OQ-4 ผู้ใช้ทดสอบเอง)
-2. **หน้าเตือนของ ngrok ฟรี** บนมือถือ (DEC-05 ตัดสินจากผลทดสอบจริง)
-3. ~~`--json-schema` กับ stream-json ค้างไว้~~ ไม่ใช้ ตัวตัดสินตอบ `YES`/`NO` แล้ว parse (ตรวจกับ agy จริงแล้วว่า stdin แบบ stream-json ใช้ได้ ดู §10.3)
-4. **ข้อความ error ของ agy** ตอนโควตาหมด/ต่อ conversation ไม่ได้ เป็นอย่างไร (ต้องจับรูปแบบก่อนเขียนตัวแยกประเภท)
-5. ~~schema ของ `conversation_summaries.db`~~ ตรวจแล้วในขั้น Test: ตาราง `conversation_summaries`, `conversations_fts` (FTS5 หลายแถวต่อ id), `conversation_parents` ลบแถวตาม `conversation_id` (ดู REQUIREMENTS OQ-6)
-6. **`AGY_CLI_AUTO_COMPACT_OVERRIDE` ใช้ผลในโหมด `-p` ไหม** (AC-FR-21.3 ตรวจแค่ว่าตั้ง env ส่วนผลจริงตรวจด้วย AC-FR-21.4 `[HUMAN]`)
-7. **`quotedMessageId` และ id ข้อความที่ push** ของ LINE มีให้ใช้ตามที่คิด (ตรวจกับ API จริงตอนต่อ LINE)
-8. **ความเร็วชั้น 2 แบบ warm** วัดซ้ำด้วยข้อความจริง
-9. **OQ-1, OQ-2, OQ-4, OQ-5, OQ-7, OQ-8** ใน REQUIREMENTS ยังเปิดอยู่
+## 12. การทดสอบ (โยงกับ AC)
+
+| ชุด | คำสั่ง | ใช้อะไร | ครอบ |
+|---|---|---|---|
+| unit | `npm test` | trigger ชั้น 1, sanitize, progress, ตั้งชื่อ (members), อ่านแล้ว, queue, slots, QR | AC-FR-06.2-06.3, 10, 16.2, 18, 30.3-30.4, 36, 39.1 |
+| integration | `npm test` | server จริง + **fake client** (WebSocket + HTTP) + agy-stub | AC-FR-01–09, 10.3, 11.3, 12, 13.1, 14, 15, 16, 17, 18, 19, 21, 22, 23.1, 28, 29.1, 30, 32–34, 36–39.1-39.2 NFR-01–03 |
+| agy จริง | `npm run test:live` | server จริง + fake client + agy จริง | AC-FR-11.1-11.2, 13.1, 24–27 |
+| human | บันทึกที่คนตรวจ | ซ้อมจริงด้วยมือถือ | ทุก AC `[HUMAN]` |
+
+### 12.1 ตัวช่วยทดสอบ
+- `test/tools/fake-client.js` (แทน fake-line): เชื่อม `ws` เข้า server จริง, `join/send/unsend/read`, อัปโหลดรูปผ่าน HTTP, เก็บทุก event ที่ได้รับ, จำลองการหลุดแล้วต่อใหม่ (`since`), เปิดหลาย client พร้อมกัน
+- `agy-stub.js` คงเดิม (เพิ่มโหมดหน่วงเวลาให้ตรวจ "3 พร้อมกัน" ได้โดยให้ stub เขียนเวลาเริ่ม/จบลง log)
+- ชุดข้อความ trigger / สคริปต์แชท D1–D4 / รูปทดสอบ เป็นไฟล์ใน `test/fixtures/` เดิม (แปลงจาก webhook เป็นลำดับ `send` ของ fake client)
+
+### 12.2 สัญญาที่ test คาดหวังจาก src (ต้องทำตามตอน Implement ถ้าจะเปลี่ยนให้แก้ test ก่อน)
+
+| เรื่อง | สัญญา |
+|---|---|
+| จุดเริ่ม | `src/index.js` ส่งออก `startApp({env}) → Promise<{port, close({abandonJobs?})}>` `PORT=0` = สุ่มพอร์ต ฟัง `127.0.0.1` |
+| config (env) | `PORT`, `LIVE_DIR`, `PUBLIC_BASE_URL`, `AGY_BIN`, `AGY_ARGS`, `AGY_HOME`, `JOB_TIMEOUT_MS`, `PROGRESS_FIRST_MS`, `PROGRESS_GAP_MS`, `CLASSIFIER_TIMEOUT_MS`, `MAX_CONCURRENT` (3), `QUEUE_WAIT_MAX` (5), `READ_REPORT_MS` ไม่ใช้ (ไม่มี throttle) |
+| HTTP | ตามส่วน 7.1 ทุกเส้นทาง คำขอ `GET /` ต้องไม่มีเนื้อหาแชท |
+| WebSocket | ตามส่วน 7.2 ชื่อฟิลด์และ `t` ตายตัว; `error.code` เป็นค่าที่ระบุ |
+| ข้อความที่พี่ส้มส่ง | `is_bot=1`, ชื่อ "พี่ส้ม"; ตอบรับมีคำว่า "รับทราบ"; รับคิวมีเลขลำดับและคำว่า "คิว"; คิวเต็มมีคำว่า "เต็ม"; ให้รอ (มีงานค้าง) มีคำว่า "รอ" และ "ก่อน"; ขอโทษมีคำว่า "ขอโทษ" (โควตามี "โควตา", เกินเวลามี "นาน" หรือ "เวลา") |
+| SQLite | ตามส่วน 6; เวลาเป็น epoch ms |
+| ไฟล์ | `live/logs/*`, `live/uploads/`, `live/workspace/chat/YYYY-MM-DD.md`, `live/workspace/public/<token>/` |
+| โมดูลที่ test หน่วยเรียก | `trigger.layer1(msg,{botMessageIds}) → 'none'|'candidate'|'direct'` (msg มี `mentions`), `members.pickName(wanted, taken) → string`, `members.validateName(name) → {ok,reason}`, `reads.countFor(msg, members)`, `queue.createQueue({maxRun, maxWait, runJob}) → {submit({owner,...}) → {accepted,position,reason}}`, `slots.createSlots(n) → {acquire(), release()}`, `sanitize`, `context`, `web.newToken`, `progress.progressText`, `qr.makeQr(url) → svg string`, `purge.purge({env})` |
+
+### 12.2.1 รายละเอียดสัญญาที่ test กำหนดเพิ่ม (ขั้น Test)
+
+| เรื่อง | สัญญา |
+|---|---|
+| ข้อความที่ส่งถึง client (`msg.m`) | `{id, seq, ts, name, kind, text, stickerId, imageUrl, replyTo, replyPreview:{name,text}, mentions[], isBot, unsent}`; `kind` = text/image/sticker/system/bot |
+| `joined` | `{you:{name,clientId}, members, messages[], reads:{seq:จำนวน}}` ถ้ามี `since` ได้เฉพาะ seq ที่ใหม่กว่า |
+| `ack` | `{cmid, id, seq}`; cmid ซ้ำ → ack ชี้ข้อความเดิม ไม่เก็บซ้ำ; `reads` → `{counts:{seq:จำนวน}}`; `unsent` → `{id}` |
+| `error.code` | `bad_name`, `not_joined`, `not_owner`, `bad_sticker` และปฏิเสธ kind ที่ client ส่งไม่ได้ (bot/system/image ผ่าน send) |
+| `POST /upload` | สำเร็จ 200 `{id, seq}`; ไม่ผ่าน session 401/403; ไฟล์ไม่ใช่รูป 4xx; เกิน 10 MB 413; เขียนไฟล์ล้มเหลว ≥ 500 |
+| รูป | `GET <imageUrl>?c=<clientId>` ได้ `image/*`; ไฟล์เก็บที่ `live/workspace/chat/img/<messageId>.<ext>` |
+| SQLite `messages` | `seq,id,cmid,ts,sender_id,sender_name,kind,text,sticker_id,file_path,reply_to,mentions(JSON),is_bot,unsent`; `members`: `client_id,name,joined_at,read_upto`; `jobs`: `id,message_id,member,status,received_at,ack_at,slot,conversation_id,...` |
+| `store` | `addMessage({id,cmid,ts,senderId,senderName,kind,text,stickerId,filePath,replyTo,mentions,isBot}) → {seq}|null(ซ้ำ)`, `listMessages({sinceSeq})`, `unsendMessage(id) → {filePath}|null`, `addMember`, `getMember(clientId)`, `listMembers`, `setRead(clientId,seq) → boolean` |
+| `members` | `validateName(name) → {ok,reason}`, `pickName(wanted,taken[]) → string`, `readCount({seq,senderId},[{clientId,readUpto}]) → number` |
+| `queue` | `createQueue({maxRun,maxWait,runJob})`, `submit({owner,...}) → {accepted,position,reason}` position 0 = เริ่มทันที, `reason` = `full`|`owner_busy` |
+| `slots` / `qr` / `stickers` | `createSlots(n) → {acquire()→index|null, release(i)}`; `makeQr(url) → Promise<svg>`; `STICKERS` = 12 รายการ `{id,name,emoji}` |
+| ข้อความของพี่ส้ม | `reply_to` = id ข้อความคำสั่งเสมอ (ack, รับคิว, ให้รอ, คิวเต็ม, ผลลัพธ์) |
+| env ที่ส่งให้ agy | ตัดตัวแปรชื่อ `SECRET`/`TOKEN`/`PASSWORD`/`API_KEY` ออก (DEC-07) |
+| ui | `ui/app.js` ใช้ `textContent` ไม่ใช้ innerHTML และอ้าง `location.host` ไม่ฝังโดเมน |
+
+### 12.3 หลักการ
+- test live ตรวจเฉพาะสิ่งที่เช็กได้แน่นอน; ก่อนรันครั้งแรกต้องเห็น test ล้มก่อน (กฎ CLAUDE.md ขั้น 3)
+- test เดิมที่ผูกกับ LINE (webhook, signature, outbox, reply token ฯลฯ) ถูกลบ; test ที่ใช้ได้ต่อ (sanitize, trigger layer 1, context, progress, purge, queue ปรับ) ปรับให้ตรงกับ AC ใหม่
 
 ## 13. ตารางครอบคลุม: ข้อกำหนด → โมดูล
 
 | FR / NFR | โมดูลหลัก | DEC |
 |---|---|---|
-| FR-01, FR-02, FR-03 | webhook, store, line | DEC-17 |
+| FR-01, 02, 03 | hub, http, store | DEC-17, 22 |
 | FR-04 | context, store | DEC-20 |
-| FR-05 | webhook, store | |
-| FR-06, FR-07 | webhook, config | DEC-02 |
-| FR-08 | webhook, outbox | |
-| FR-09 | purge | DEC-12 |
+| FR-05 | hub, store | |
+| FR-06, 07 | hub, members | DEC-16 |
+| FR-08 | hub | |
+| FR-09 | purge | DEC-13 |
 | FR-10 | trigger | |
-| FR-11 | classifier | DEC-04, DEC-15, DEC-16 |
+| FR-11 | classifier | DEC-04, 18, 19 |
 | FR-12 | trigger, queue | |
 | FR-13 | runner, context | DEC-03 |
-| FR-14 | queue, outbox | DEC-09 |
-| FR-15 | progress, runner | DEC-07 |
-| FR-16 | sanitize, outbox | DEC-08 |
-| FR-17 | runner | DEC-11 |
-| FR-18 | queue | DEC-18 |
-| FR-19 | runner, outbox, index | DEC-10, DEC-13, DEC-21 |
-| FR-20 | outbox, progress | DEC-07, DEC-09 |
-| FR-21 | runner, agy | DEC-03 |
-| FR-22 | context, runner, web | DEC-06 |
+| FR-14 | hub, runner | |
+| FR-15 | progress, runner | DEC-09 |
+| FR-16 | sanitize | DEC-10 |
+| FR-17 | runner | DEC-12 |
+| FR-18 | queue | DEC-06 |
+| FR-19 | runner, hub, index | DEC-11 |
+| FR-21 | slots, runner, agy | DEC-03, 06 |
+| FR-22 | context, runner, agy, web | DEC-07, 08 |
 | FR-23 | context | |
 | FR-24 | context, runner | |
-| FR-25, FR-26, FR-28 | web, runner, context | DEC-05, DEC-06 |
+| FR-25, 26, 28 | web, runner, context | DEC-05, 08 |
 | FR-27 | runner (agy search_web) | |
 | FR-29 | context (prompts/system.md) | |
-| FR-30 | sanitize, prompts | DEC-08 |
+| FR-30 | sanitize, prompts | DEC-10 |
 | FR-31 | ขั้นตอนซ้อม (ไม่ใช่โค้ด) | DEC-14 |
-| NFR-01 | webhook | |
-| NFR-02 | store | |
-| NFR-03 | config, log | DEC-02 |
+| FR-32 | hub | DEC-17 |
+| FR-33 | hub, trigger, ui | |
+| FR-34 | hub, ui | |
+| FR-36 | members, hub, ui | DEC-23 |
+| FR-37 | hub, store, ui | DEC-17 |
+| FR-38 | ui, http | DEC-10, 15 |
+| FR-39 | http, qr | DEC-05 |
+| NFR-01 | hub | |
+| NFR-02 | store, members | |
+| NFR-03 | config, log, agy | DEC-02, 07 |
 
 ## 14. เกณฑ์ผ่านประตูขั้น 2
 
 - [ ] ทุก FR/NFR มีโมดูลรองรับ (ส่วนที่ 13)
-- [ ] ทุกการตัดสินใจหลักมีทางเลือกที่ไม่เลือกและเหตุผล (ส่วนที่ 2)
-- [ ] ข้อที่ผมตัดสินเอง (ส่วนที่ 11) คนตรวจแล้ว
-- [ ] ข้อที่ยังไม่ยืนยัน (ส่วนที่ 12) มีที่ตรวจและรู้ว่าตรวจในขั้นไหน
-- [ ] การแก้ไข REQUIREMENTS ในส่วนที่ 10 ของไฟล์นั้น คนอนุมัติแล้ว
+- [ ] ทุกการตัดสินใจหลักมีทางเลือกที่ไม่เลือกและเหตุผล (ส่วนที่ 3)
+- [ ] ข้อที่ผมตัดสินเอง (ส่วนที่ 10) คนตรวจแล้ว
+- [ ] ผลทดลอง (ส่วนที่ 1) คนรับทราบ โดยเฉพาะ **agy จำกัดโฟลเดอร์ไม่ได้จริง**
+- [ ] ข้อที่ยังไม่ยืนยัน (ส่วนที่ 11) มีที่ตรวจและรู้ว่าตรวจในขั้นไหน
 - [ ] **คนเลือกแบบและอนุมัติ** ก่อนเข้าขั้น 3 Test

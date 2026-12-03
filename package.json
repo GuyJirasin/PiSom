@@ -3,13 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "พี่ส้ม: AI agent ในกลุ่ม LINE (ดู docs/Intent.md)",
-  "engines": { "node": ">=22.18" },
+  "description": "พี่ส้ม: AI agent ในแชทกลุ่มบนเว็บ หน้าตาแบบ LINE (ดู docs/Intent.md)",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test --test-concurrency=1 --test-timeout=120000 \"test/tools/*.test.js\" \"test/unit/*.test.js\" \"test/integration/*.test.js\"",
     "test:live": "node --test --test-concurrency=1 --test-timeout=900000 \"test/agy-real/*.test.js\"",
     "trace": "node test/tools/trace-check.js",
     "purge": "node src/purge.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.23.1"
   }
 }

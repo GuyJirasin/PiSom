@@ -5,10 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import {
-  startFakeLine, postWebhook, textEvent, imageEvent, otherMessageEvent, unsendEvent, joinEvent,
-  provideImage, TEST_SECRET, TEST_TOKEN, GROUP_ID,
-} from '../tools/fake-line.js';
+import { joined } from '../tools/fake-client.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.join(here, '..', '..');
@@ -26,15 +23,10 @@ export async function waitFor(pred, { timeout = 8000, step = 50, what = 'เง�
 }
 
 /**
- * @param {object} o
- * @param {'stub'|'real'} o.agy       stub = agy ปลอม, real = agy จริง (test:live)
- * @param {object} o.env              ตัวแปร config เพิ่ม/ทับ
- * @param {object} o.control          ค่าเริ่มต้นของไฟล์ควบคุม stub
- * @param {string} o.liveDir          ใช้โฟลเดอร์เดิม (จำลองรีสตาร์ท)
- * @param {boolean} o.noGroup         ไม่ตั้ง TARGET_GROUP_ID (AC-FR-06.3/06.4)
+ * ประกอบ server จริง + agy (ปลอมหรือจริง) พร้อมตัวช่วยทำตัวเป็นสมาชิกเว็บแชท
+ * @param {object} o  agy: 'stub'|'real', env, control (ไฟล์ควบคุม stub), liveDir, agyHome
  */
 export async function startHarness(o = {}) {
-  const line = o.line ?? (await startFakeLine(o.fakeLine));
   const liveDir = o.liveDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'pisom-live-'));
   const agyHome = o.agyHome ?? fs.mkdtempSync(path.join(os.tmpdir(), 'pisom-agyhome-'));
   const stubLog = path.join(liveDir, '..', path.basename(liveDir) + '.stub.log');
@@ -42,74 +34,80 @@ export async function startHarness(o = {}) {
   if (!fs.existsSync(stubControl) || o.control) {
     fs.writeFileSync(stubControl, JSON.stringify(o.control ?? { default: { mode: 'ok' } }));
   }
-
   const env = {
     ...process.env,
     PORT: o.agy === 'real' && process.env.PORT ? process.env.PORT : '0',
     LIVE_DIR: liveDir,
     AGY_HOME: agyHome,
-    LINE_CHANNEL_SECRET: TEST_SECRET,
-    LINE_CHANNEL_ACCESS_TOKEN: TEST_TOKEN,
-    LINE_API_BASE: line.url,
     PUBLIC_BASE_URL: process.env.PUBLIC_BASE_URL || 'https://pisom-test.example.test',
     JOB_TIMEOUT_MS: '600000',
     PROGRESS_FIRST_MS: '30000',
     PROGRESS_GAP_MS: '60000',
-    OUTBOX_RETRY_MS: '15000',
-    OUTBOX_MAX_MS: '600000',
     CLASSIFIER_TIMEOUT_MS: '20000',
+    MAX_CONCURRENT: '3',
+    QUEUE_WAIT_MAX: '5',
     ...(o.agy === 'real' ? {} : {
       AGY_BIN: process.execPath,
       AGY_ARGS: JSON.stringify([STUB_PATH]),
       STUB_CONTROL: stubControl,
       STUB_LOG: stubLog,
     }),
-    ...(o.noGroup ? {} : { TARGET_GROUP_ID: GROUP_ID }),
     ...(o.env ?? {}),
   };
-  if (o.noGroup) delete env.TARGET_GROUP_ID;
-
-  let app;
-  try {
-    const mod = await import(pathToFileURL(path.join(ROOT, 'src', 'index.js')).href);
-    app = await mod.startApp({ env });
-  } catch (err) {
-    // ล้มตอนเริ่ม (เช่น src ยังไม่มี) ต้องปิด LINE ปลอมที่เปิดไว้ ไม่งั้น process ค้าง
-    if (!o.line) await line.close();
-    throw err;
-  }
+  const mod = await import(pathToFileURL(path.join(ROOT, 'src', 'index.js')).href);
+  const app = await mod.startApp({ env });
   const baseUrl = `http://127.0.0.1:${app.port}`;
+  const clients = new Map();
 
   const h = {
-    app, line, liveDir, agyHome, baseUrl, stubLog, stubControl, env,
-    ids: [],
-    /** ส่ง event เดียวหรือหลาย event เข้า server (เซ็นแล้ว) */
-    send: (events, opt = {}) => postWebhook(baseUrl, Array.isArray(events) ? events : [events], { line, ...opt }),
-    text: (text, opt = {}) => { const e = textEvent(text, opt); return h.send(e).then((r) => ({ ...r, event: e, id: e.message.id })); },
-    image: async (opt = {}) => { const e = imageEvent(opt); provideImage(line, e.message.id); const r = await h.send(e); return { ...r, event: e, id: e.message.id }; },
-    imageNoContent: async (opt = {}) => { const e = imageEvent(opt); const r = await h.send(e); return { ...r, event: e, id: e.message.id }; },
-    other: (type, opt = {}) => { const e = otherMessageEvent(type, opt); return h.send(e).then((r) => ({ ...r, event: e, id: e.message.id })); },
-    unsend: (messageId, opt = {}) => h.send(unsendEvent(messageId, opt)),
-    join: (opt = {}) => { const e = joinEvent(opt); return h.send(e).then((r) => ({ ...r, event: e })); },
+    app, liveDir, agyHome, baseUrl, stubLog, stubControl, env, clients,
+    /** client ที่ join แล้ว (เก็บตามชื่อ ใช้ซ้ำได้) */
+    async as(name = 'แอน') {
+      if (!clients.has(name)) clients.set(name, await joined(baseUrl, name));
+      return clients.get(name);
+    },
+    /** ส่งข้อความตัวอักษรในนามสมาชิก (ค่าเริ่มต้น "แอน") คืน { id, seq, client } */
+    async text(text, { name, userId, ...rest } = {}) {
+      const c = await h.as(name ?? (userId ? 'u-' + userId : 'แอน'));
+      const r = await c.send({ text, ...rest });
+      if (r.error) throw new Error('ส่งไม่สำเร็จ: ' + JSON.stringify(r.error));
+      return { id: r.ack.id, seq: r.ack.seq, client: c, t0: Date.now() };
+    },
+    /** อัปโหลดรูปทดสอบในนามสมาชิก คืน { id } */
+    async image({ name = 'แอน' } = {}) {
+      const c = await h.as(name);
+      const r = await c.upload();
+      if (r.status !== 200) throw new Error('อัปโหลดไม่สำเร็จ ' + r.status);
+      return { id: r.body.id, seq: r.body.seq, client: c };
+    },
+    async unsend(id, { name = 'แอน' } = {}) { const c = await h.as(name); c.unsend(id); },
     /** ตั้งพฤติกรรม agy ปลอม */
     setControl(c) { fs.writeFileSync(stubControl, JSON.stringify(c)); },
-    /** log ของ stub ทุกบรรทัด */
     stubEvents() {
       if (!fs.existsSync(stubLog)) return [];
       return fs.readFileSync(stubLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     },
     jobStarts() { return h.stubEvents().filter((e) => e.event === 'start'); },
-    /** อ่าน SQLite ตรงๆ ตามตารางใน DESIGN §5 */
+    /** จำนวน agy ที่ทำงานพร้อมกันสูงสุดจาก log ของ stub */
+    maxConcurrent() {
+      let n = 0, max = 0;
+      for (const e of h.stubEvents().filter((x) => x.event === 'start' || x.event === 'end')) { n += e.event === 'start' ? 1 : -1; max = Math.max(max, n); }
+      return max;
+    },
+    /** อ่าน SQLite ตรงๆ ตามตารางใน DESIGN §6 */
     db() { return new DatabaseSync(path.join(liveDir, 'store.sqlite'), { readOnly: true }); },
     query(sql, ...p) { const d = h.db(); try { return d.prepare(sql).all(...p); } finally { d.close(); } },
-    messages() { return h.query('select * from messages order by ts, rowid'); },
+    messages() { return h.query('select * from messages order by seq'); },
     jobs() { return h.query('select * from jobs order by rowid'); },
-    sentTexts: () => line.texts(),
-    /** รอจนมีข้อความที่บอทส่งอย่างน้อย n ข้อความ */
-    waitSent: (n, opt = {}) => waitFor(() => line.sent.length >= n && line.sent, { what: `ข้อความที่บอทส่ง >= ${n}`, ...opt }),
+    /** ข้อความที่พี่ส้มส่ง (ตามลำดับ) ในรูปเดียวกับที่ test เดิมเรียก: { id, text, t } */
+    line: {
+      get sent() { return h.query('select id, text, ts as t, reply_to from messages where is_bot=1 and unsent=0 order by seq'); },
+      texts() { return h.line.sent.map((s) => s.text); },
+    },
+    waitSent: (n, opt = {}) => waitFor(() => h.line.sent.length >= n && h.line.sent, { what: `ข้อความที่พี่ส้มส่ง >= ${n}`, ...opt }),
     waitJobDone: (opt = {}) => waitFor(() => h.jobs().some((j) => j.status === 'done' || j.status === 'failed') && h.jobs(), { what: 'งานจบ', timeout: 15000, ...opt }),
-    async close() { await app.close?.(); await line.close(); },
-    async closeKeepData() { await app.close?.(); },
+    async close() { for (const c of clients.values()) await c.close(); await app.close?.(); },
+    async closeKeepData() { for (const c of clients.values()) await c.close(); await app.close?.(); },
   };
   return h;
 }
@@ -121,8 +119,6 @@ export function cleanup(h) {
     for (const f of [h.stubLog, h.stubControl]) try { fs.rmSync(f, { force: true }); } catch { /* ignore */ }
   });
 }
-
-export { textEvent, imageEvent, GROUP_ID, TEST_SECRET, TEST_TOKEN };
 
 /** รันเทสต์ด้วย harness แล้วล้างให้เสมอ (ล้มก็ล้าง) */
 export async function withHarness(opts, fn) {
@@ -141,7 +137,7 @@ export function todayBangkok(d = new Date()) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bangkok' }).format(d);
 }
 
-/** รอข้อความที่บอทส่งที่ตรงรูปแบบ แล้วคืนข้อความนั้น */
+/** รอข้อความที่พี่ส้มส่งที่ตรงรูปแบบ แล้วคืนข้อความนั้น */
 export function waitText(h, re, opt = {}) {
   return waitFor(() => h.line.sent.find((s) => re.test(s.text)), { what: `ข้อความที่ตรง ${re}`, ...opt });
 }

@@ -1,4 +1,4 @@
-// FR-04, FR-21, FR-22, FR-23.1, FR-29.1: บริบทและ conversation ที่ส่งให้ agy (ตรวจจาก prompt/argv ที่ stub บันทึก)
+// FR-04, FR-21, FR-22, FR-23.1, FR-29.1 (บริบทมาจากแชทเว็บ): บริบทและ conversation ที่ส่งให้ agy (ตรวจจาก prompt/argv ที่ stub บันทึก)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -109,4 +109,25 @@ test('AC-FR-24.2 งานสั่งสรุปแชท: prompt ระบุ
   const p = h.jobStarts()[0].prompt;
   assert.match(p, /Asia\/Bangkok/);
   assert.ok(p.includes(todayBangkok()));
+}));
+
+test('AC-FR-21.5 งาน 2 งานที่รันพร้อมกันไม่ใช้ conversation เดียวกัน (สล็อตแยก) และทั้งคู่จบสำเร็จ', () => withHarness({ control: { default: { mode: 'slow', ms: 1500 } } }, async (h) => {
+  await h.text('ส้ม งานตั้งต้น', { name: 'แอน' });
+  await waitFor(() => h.jobs().some((j) => j.status === 'done'), { timeout: 15000 });
+  const base = h.jobs()[0].conversation_id;
+  assert.ok(base);
+  await h.text('ส้ม งานคู่ A', { name: 'แอน' });
+  await h.text('ส้ม งานคู่ B', { name: 'บอย' });
+  await waitFor(() => h.jobs().filter((j) => j.status === 'done').length === 3, { timeout: 20000, what: '3 งานจบ' });
+  const [, x, y] = h.jobStarts();
+  const used = [x.conversation, y.conversation].filter(Boolean);
+  assert.equal(new Set(used).size, used.length, 'สองงานพร้อมกันใช้ conversation ซ้ำกัน: ' + used);
+  assert.ok(h.jobs().every((j) => j.status === 'done'));
+}));
+
+test('AC-FR-22.4 สภาพแวดล้อมที่ส่งให้ agy ไม่มี secret ของระบบ (ตัวแปรชื่อ SECRET/TOKEN/PASSWORD/API_KEY)', () => withHarness({ env: { PISOM_SECRET_TOKEN: 'sk-should-not-reach-agent' } }, async (h) => {
+  await h.text('ส้ม ช่วยหน่อย');
+  await waitFor(() => h.jobStarts().length === 1, { timeout: 15000 });
+  assert.equal(h.jobStarts()[0].secretEnv, null);
+  assert.ok(!h.jobStarts()[0].prompt.includes('sk-should-not-reach-agent'));
 }));

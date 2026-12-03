@@ -1,26 +1,27 @@
-// FR-18: ทีละงาน FIFO ความจุรวมงานที่กำลังทำ (DEC-18)
-export function createQueue({ max = 3, runJob }) {
-  const items = [];
-  let running = false;
+// FR-18: รันพร้อมกัน maxRun งาน รอได้ maxWait งาน และสมาชิก 1 คนมีงานค้างได้ 1 งาน (FIFO)
+// submit({owner,...}) → { accepted, position, reason } position 0 = เริ่มทันที
+export function createQueue({ maxRun = 3, maxWait = 5, runJob }) {
+  const waiting = [];
+  const owners = new Set();
+  let running = 0;
 
-  async function kick() {
-    if (running || items.length === 0) return;
-    running = true;
-    const job = items[0];
+  async function start(job) {
     try { await runJob(job); } catch { /* runJob ต้องจัดการ error เอง แต่ห้ามให้คิวค้าง */ }
-    items.shift();
-    running = false;
-    kick();
+    running--;
+    owners.delete(job.owner);
+    const next = waiting.shift();
+    if (next) { running++; start(next); }
   }
 
   return {
     submit(job) {
-      if (items.length >= max) return { accepted: false, position: 0 };
-      items.push(job);
-      const position = items.length;
-      setImmediate(kick);
-      return { accepted: true, position };
+      if (job.owner !== undefined && owners.has(job.owner)) return { accepted: false, position: 0, reason: 'owner_busy' };
+      if (running >= maxRun && waiting.length >= maxWait) return { accepted: false, position: 0, reason: 'full' };
+      if (job.owner !== undefined) owners.add(job.owner);
+      if (running < maxRun) { running++; setImmediate(() => start(job)); return { accepted: true, position: 0 }; }
+      waiting.push(job);
+      return { accepted: true, position: waiting.length };
     },
-    size: () => items.length,
+    size: () => running + waiting.length,
   };
 }

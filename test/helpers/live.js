@@ -1,4 +1,4 @@
-// ตัวช่วยสำหรับ test:live (agy จริง + fake-line) ตรวจเฉพาะสิ่งที่เช็กได้แน่นอน
+// ตัวช่วยสำหรับ test:live (agy จริง + fake-client) ตรวจเฉพาะสิ่งที่เช็กได้แน่นอน
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,10 +9,10 @@ export const fixture = (n) => JSON.parse(fs.readFileSync(path.join(here, '..', '
 export const ROUNDS = Number(process.env.LIVE_ROUNDS || 3);
 export const URL_RE = /https?:\/\/[^\s)>\]]+[^\s)>\].,;]/g;
 
-/** เริ่ม harness ที่ใช้ agy จริง ถ้า needPublic ต้องมี PUBLIC_BASE_URL (เช่น ngrok) และ PORT ที่ tunnel ชี้มา */
+/** เริ่ม harness ที่ใช้ agy จริง ถ้า needPublic ต้องมี PUBLIC_BASE_URL (เช่น tunnel) และ PORT ที่ tunnel ชี้มา */
 export async function startLive({ needPublic = false, env = {} } = {}) {
   if (needPublic && !process.env.PUBLIC_BASE_URL) {
-    throw new Error('ตั้ง PUBLIC_BASE_URL (ทางเข้าสาธารณะ เช่น ngrok) และ PORT ที่ tunnel ชี้มาก่อนรัน test:live ฉากที่ต้องเปิดลิงก์จากภายนอก');
+    throw new Error('ตั้ง PUBLIC_BASE_URL (ทางเข้าสาธารณะ เช่น tunnel) และ PORT ที่ tunnel ชี้มาก่อนรัน test:live ฉากที่ต้องเปิดลิงก์จากภายนอก');
   }
   return startHarness({ agy: 'real', env });
 }

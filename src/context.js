@@ -14,7 +14,7 @@ export const dayRange = (day) => {
   return { from, to: from + 86_400_000 };
 };
 
-const PLACEHOLDER = { sticker: '[สติกเกอร์]', file: '[ไฟล์]', audio: '[เสียง]', video: '[วิดีโอ]' };
+const visible = (m) => !m.unsent && m.kind !== 'system';
 
 function who(m) {
   if (m.is_bot) return 'พี่ส้ม';
@@ -22,15 +22,24 @@ function who(m) {
 }
 
 function body(m) {
-  if (m.kind === 'image') return m.file_path ? `[รูปภาพ: ${m.file_path}]` : '[รูปภาพ (โหลดไม่ได้)]';
-  if (PLACEHOLDER[m.kind]) return PLACEHOLDER[m.kind];
+  if (m.kind === 'image') return m.file_path ? `[รูปภาพ: ${m.file_path}]` : '[รูปภาพ]';
+  if (m.kind === 'sticker') return `[สติกเกอร์: ${m.text}]`;
   return (m.text ?? '').replace(/\r?\n/g, ' ⏎ ');
 }
 
-export const messageLine = (m) => `[${bangkokTime(m.ts)}] ${who(m)}: ${body(m)}`;
+const quoteOf = (m, byId) => {
+  const q = m.reply_to ? byId?.get(m.reply_to) : null;
+  if (!q || q.unsent) return '';
+  const t = q.kind === 'image' ? '[รูปภาพ]' : q.kind === 'sticker' ? `[สติกเกอร์: ${q.text}]` : (q.text ?? '').replace(/\s+/g, ' ').slice(0, 60);
+  return `[ตอบกลับ ${who(q)}: "${t}"] `;
+};
+
+export const messageLine = (m, byId) => `[${bangkokTime(m.ts)}] ${who(m)}: ${quoteOf(m, byId)}${body(m)}`;
 
 export function renderChatDay(messages) {
-  return messages.map(messageLine).join('\n') + (messages.length ? '\n' : '');
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  const lines = messages.filter(visible).map((m) => messageLine(m, byId));
+  return lines.join('\n') + (lines.length ? '\n' : '');
 }
 
 export function buildPrompt({ now = Date.now(), tokenDir, chatFile, newMessages = [], artifacts = [], request }) {
@@ -53,7 +62,8 @@ export function buildPrompt({ now = Date.now(), tokenDir, chatFile, newMessages 
   }
 
   if (newMessages.length) {
-    parts.push('## ข้อความใหม่ในกลุ่มตั้งแต่งานก่อนหน้า\n' + newMessages.map(messageLine).join('\n'));
+    const byId = new Map(newMessages.map((m) => [m.id, m]));
+    parts.push('## ข้อความใหม่ในกลุ่มตั้งแต่งานก่อนหน้า\n' + newMessages.filter(visible).map((m) => messageLine(m, byId)).join('\n'));
   }
 
   const imgs = (request.imagePaths ?? []).map((p) => `- ${p}`).join('\n');

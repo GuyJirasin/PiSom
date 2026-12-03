@@ -13,10 +13,12 @@ export function killTree(child) {
   }
 }
 
-// สภาพแวดล้อมของ agy: ไม่ส่ง secret ของ LINE ให้ agent (R-2) ส่งต่อเฉพาะตัวแปร STUB_* ของชุดทดสอบ
+// สภาพแวดล้อมของ agy: ไม่ส่ง secret ให้ agent (R-2, DEC-07) ส่งต่อเฉพาะตัวแปร STUB_* ของชุดทดสอบ
+export const SECRET_RE = /SECRET|TOKEN|PASSWORD|API_?KEY/i;
+
 export function agyEnv(cfg) {
   const env = { ...process.env };
-  for (const k of Object.keys(env)) if (/^LINE_|^TARGET_GROUP_ID$/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (SECRET_RE.test(k)) delete env[k];
   for (const [k, v] of Object.entries(cfg?.env ?? {})) if (k.startsWith('STUB_')) env[k] = v;
   env.AGY_CLI_AUTO_COMPACT_OVERRIDE = '80%';
   return env;

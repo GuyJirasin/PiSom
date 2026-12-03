@@ -51,7 +51,8 @@ async function job() {
   const spec = (control.next && control.next.length ? control.next.shift() : null) ?? control.default ?? { mode: 'ok' };
   if (control.next) fs.writeFileSync(process.env.STUB_CONTROL, JSON.stringify(control));
   const start = { event: 'start', argv, cwd: process.cwd(), prompt, conversation, mode: spec.mode,
-    autoCompact: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE };
+    autoCompact: process.env.AGY_CLI_AUTO_COMPACT_OVERRIDE,
+    secretEnv: process.env.PISOM_SECRET_TOKEN ?? null };
   log(start);
 
   if (conversation && control.rejectConversation) {

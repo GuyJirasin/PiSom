@@ -27,7 +27,7 @@ test('AC-FR-09.1 / AC-FR-09.2 purge ลบข้อความ รูป ผล
   await h.closeKeepData();
   try {
     const report = await runPurge(h);
-    assert.ok(!fs.existsSync(h.liveDir), 'live/ ต้องหายไป');
+    assert.ok(!fs.existsSync(h.liveDir), 'live/ ต้องหายไป (รวมรูปที่อัปโหลด)');
     const st = agyHomeState(h.agyHome);
     assert.ok(!st.files.some((f) => f.includes(convId)), 'ไฟล์ของ conversation บอทต้องถูกลบ');
     assert.ok(st.files.some((f) => f.includes('conversation-ของเจ้าของเครื่อง')), 'ของเจ้าของเครื่องต้องไม่ถูกลบ');
@@ -36,14 +36,14 @@ test('AC-FR-09.1 / AC-FR-09.2 purge ลบข้อความ รูป ผล
     // รายงาน
     assert.ok(report.messages >= 3 && report.images >= 1 && report.artifacts >= 1 && report.conversations === 1, JSON.stringify(report));
     assert.match(String(report.text), /\d/);
-  } finally { await h.line.close(); fs.rmSync(h.agyHome, { recursive: true, force: true }); }
+  } finally { fs.rmSync(h.agyHome, { recursive: true, force: true }); }
 });
 
 test('AC-FR-09.3 / AC-FR-28.3 หลัง purge ลิงก์ผลงานเดิมเปิดไม่ได้', async () => {
   const { h, url } = await seeded();
   await h.closeKeepData();
   await runPurge(h);
-  const h2 = await startHarness({ line: h.line, agyHome: h.agyHome });
+  const h2 = await startHarness({ agyHome: h.agyHome });
   try {
     const res = await fetch(url.replace(/^http:\/\/127\.0\.0\.1:\d+/, h2.baseUrl));
     assert.equal(res.status, 404);
@@ -54,18 +54,17 @@ test('AC-FR-28.3 ปิดระบบ → เปิดลิงก์เดิ�
   const { h, url } = await seeded();
   await h.closeKeepData();
   await assert.rejects(fetch(url, { signal: AbortSignal.timeout(3000) }));
-  await h.line.close();
-});
+  });
 
 test('AC-FR-09.4 ลบแล้วมีข้อความใหม่เข้ามา → ระบบทำงานต่อได้ปกติจาก store ว่าง', async () => {
   const { h } = await seeded();
   await h.closeKeepData();
   await runPurge(h);
-  const h2 = await startHarness({ line: h.line, agyHome: h.agyHome, liveDir: h.liveDir });
+  const h2 = await startHarness({ agyHome: h.agyHome, liveDir: h.liveDir });
   try {
     assert.equal(h2.messages().length, 0);
-    await h2.text('ข้อความหลัง purge');
-    await waitFor(() => h2.messages().length === 1);
-    assert.equal(h2.messages()[0].text, 'ข้อความหลัง purge');
+    await h2.text('ข้อความหลัง purge', { name: 'คนใหม่' });
+    assert.ok(h2.messages().some((m) => m.text === 'ข้อความหลัง purge'));
+    assert.ok(!h2.messages().some((m) => m.text === 'ข้อความเก่า'));
   } finally { await cleanup(h2); }
 });

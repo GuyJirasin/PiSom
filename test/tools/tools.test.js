@@ -1,41 +1,35 @@
-// ตรวจตัวช่วยทดสอบเอง (ต้องผ่านตั้งแต่ก่อนมี src) เพื่อให้มั่นใจว่า test ของจริงที่ล้ม ล้มเพราะ src ยังไม่มี ไม่ใช่เพราะเครื่องมือพัง
+// ตรวจตัวช่วยทดสอบเอง (ต้องผ่านตั้งแต่ก่อนมี src) เพื่อให้ test จริงที่ล้ม ล้มเพราะ src ยังไม่มี ไม่ใช่เพราะเครื่องมือพัง
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { startFakeLine, sign, textEvent, TEST_TOKEN, TEST_SECRET } from './fake-line.js';
+import { WebSocketServer } from 'ws';
+import { FakeClient, TEST_IMAGE } from './fake-client.js';
 import { STUB_PATH } from '../helpers/harness.js';
 
-const auth = { authorization: `Bearer ${TEST_TOKEN}`, 'content-type': 'application/json' };
-
-test('tools: sign() ตรงกับ HMAC-SHA256 base64 ของ LINE', () => {
-  const s = sign('{"a":1}');
-  assert.match(s, /^[A-Za-z0-9+/]+=*$/);
-  assert.equal(s, sign('{"a":1}', TEST_SECRET));
-  assert.notEqual(s, sign('{"a":2}'));
-});
-
-test('tools: fake-line reply token ใช้ได้ครั้งเดียว และ push บันทึกข้อความ', async () => {
-  const line = await startFakeLine();
+test('tools: fake-client join/send/ack กับ server จำลองตามโปรโตคอล DESIGN §7', async () => {
+  const srv = http.createServer();
+  const wss = new WebSocketServer({ server: srv, path: '/ws' });
+  let seq = 0;
+  wss.on('connection', (ws) => ws.on('message', (d) => {
+    const m = JSON.parse(d.toString());
+    if (m.t === 'join') ws.send(JSON.stringify({ t: 'joined', you: { name: m.name }, messages: [], reads: {} }));
+    if (m.t === 'send') { seq++; ws.send(JSON.stringify({ t: 'ack', cmid: m.cmid, id: 'id' + seq, seq })); ws.send(JSON.stringify({ t: 'msg', m: { id: 'id' + seq, seq, text: m.text, name: 'a' } })); }
+  }));
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const c = new FakeClient('http://127.0.0.1:' + srv.address().port, { name: 'a' });
   try {
-    const e = textEvent('x');
-    line.registerToken(e.replyToken);
-    const post = (p, b) => fetch(line.url + p, { method: 'POST', headers: auth, body: JSON.stringify(b) });
-    const r1 = await post('/v2/bot/message/reply', { replyToken: e.replyToken, messages: [{ type: 'text', text: 'a' }] });
-    assert.equal(r1.status, 200);
-    const r2 = await post('/v2/bot/message/reply', { replyToken: e.replyToken, messages: [{ type: 'text', text: 'b' }] });
-    assert.equal(r2.status, 400);
-    const r3 = await post('/v2/bot/message/push', { to: 'C1', messages: [{ type: 'text', text: 'c' }] });
-    assert.equal(r3.status, 200);
-    assert.deepEqual(line.sent.map((s) => [s.channel, s.text]), [['reply', 'a'], ['push', 'c']]);
-    line.faults.push.push(500);
-    const r4 = await post('/v2/bot/message/push', { to: 'C1', messages: [{ type: 'text', text: 'd' }] });
-    assert.equal(r4.status, 500);
-    const bad = await fetch(line.url + '/v2/bot/message/push', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-    assert.equal(bad.status, 401);
-  } finally { await line.close(); }
+    await c.connect();
+    assert.equal((await c.join()).t, 'joined');
+    const r = await c.send({ text: 'hi' });
+    assert.equal(r.ack.seq, 1);
+    await c.waitFor((e) => e.t === 'msg');
+    assert.deepEqual(c.messages().map((m) => m.text), ['hi']);
+    assert.ok(fs.statSync(TEST_IMAGE).size > 0);
+  } finally { await c.close(); wss.close(); srv.close(); }
 });
 
 function runStub(args, control) {
