@@ -1,3 +1,11 @@
+# Secrets - never commit
+secret/
 .env
+line-config.json
+
+# Python
+__pycache__/
+
+# Node / runtime
 live/
 node_modules/
