@@ -7,17 +7,21 @@ const port = process.env.PORT || '8787';
 const candidates = ['C:/Program Files (x86)/cloudflared/cloudflared.exe', 'C:/Program Files/cloudflared/cloudflared.exe'];
 const bin = candidates.find((c) => fs.existsSync(c)) ?? 'cloudflared';
 
-const tunnel = spawn(bin, ['tunnel', '--url', `http://127.0.0.1:${port}`], { stdio: ['ignore', 'ignore', 'pipe'] });
+const tunnel = spawn(bin, ['tunnel', '--protocol', process.env.TUNNEL_PROTOCOL || 'http2', '--url', `http://127.0.0.1:${port}`], { stdio: ['ignore', 'ignore', 'pipe'] });
 let server = null, buf = '';
 const stop = () => { try { tunnel.kill(); } catch { /* ignore */ } try { server?.kill(); } catch { /* ignore */ } process.exit(0); };
 process.on('SIGINT', stop); process.on('SIGTERM', stop);
 tunnel.on('error', (e) => { console.error('เปิด cloudflared ไม่ได้:', e.message, '\nติดตั้งด้วย: winget install Cloudflare.cloudflared'); process.exit(1); });
-tunnel.on('exit', () => { console.error('tunnel หยุดทำงาน'); stop(); });
+tunnel.on('exit', (code) => {
+  console.error(`tunnel หยุดทำงาน (exit ${code}) ข้อความล่าสุดจาก cloudflared:`);
+  console.error(buf.split(/\r?\n/).slice(-12).join('\n'));
+  stop();
+});
 const timer = setTimeout(() => { console.error('รอ URL จาก tunnel เกิน 40 วินาที'); stop(); }, 40000);
 
 tunnel.stderr.on('data', (d) => {
-  if (server) return;
   buf += d.toString();
+  if (server) return;
   const m = buf.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/);
   if (!m) return;
   clearTimeout(timer);
