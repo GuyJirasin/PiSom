@@ -3,8 +3,9 @@ const FINAL = /พี่ส้มจำลอง/;
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withHarness, sleep, waitFor, waitText } from '../helpers/harness.js';
+import { ACK_PHRASES } from '../../src/messages.js';
 
-const finals = (h) => h.line.sent.slice(1);
+const finals = (h) => h.line.sent.filter((s) => !ACK_PHRASES.includes(s.text));
 
 test('AC-FR-16.2 agy ตอบเป็น markdown พร้อมพาธเครื่อง → ข้อความที่ส่งเข้ากลุ่มสะอาด', () => withHarness({ control: { default: { mode: 'dirty' } } }, async (h) => {
   await h.text('ส้ม ช่วยหน่อย');

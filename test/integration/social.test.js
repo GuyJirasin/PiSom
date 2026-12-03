@@ -14,7 +14,7 @@ test('AC-FR-32.1 สมาชิก A, B ต่ออยู่ A ส่ง → B
   assert.equal(eb.m.name, 'แอน'); assert.equal(eb.m.text, 'สวัสดีทุกคน');
 }));
 
-test('AC-FR-32.2 ข้อความของพี่ส้ม (ตอบรับ อัปเดต ผลลัพธ์) client ทุกตัวเห็นเป็นสมาชิกชื่อ "พี่ส้ม" ในลำดับเดียวกับข้อความอื่น', () => withHarness(async (h) => {
+test('AC-FR-32.2 ข้อความของพี่ส้ม (ตอบรับ อัปเดต ผลลัพธ์) client ทุกตัวเห็นเป็นสมาชิกชื่อ "พี่ส้ม" ในลำดับเดียวกับข้อความอื่น', () => withHarness({ env: { ACK_DELAY_MS: '1000' }, control: { default: { mode: 'slow', ms: 3000 } } }, async (h) => {
   const a = await h.as('แอน'); const b = await h.as('บอย');
   await a.send({ text: 'ส้ม ช่วยหน่อย' });
   await waitText(h, /พี่ส้มจำลอง/, { timeout: 15000 });
@@ -49,7 +49,7 @@ test('AC-FR-32.4 สมาชิก 10 คนต่อพร้อมกัน �
   await Promise.all(cs.map((c) => c.waitFor((x) => x.t === 'msg' && x.m.id === r.ack.id, { timeout: 3000 })));
 }));
 
-test('AC-FR-19.3 client หลุดระหว่างที่ผลของงานออกมา → เชื่อมต่อกลับแล้วได้ข้อความของพี่ส้มที่พลาดไป', () => withHarness({ control: { default: { mode: 'slow', ms: 1500 } } }, async (h) => {
+test('AC-FR-19.3 client หลุดระหว่างที่ผลของงานออกมา → เชื่อมต่อกลับแล้วได้ข้อความของพี่ส้มที่พลาดไป', () => withHarness({ env: { ACK_DELAY_MS: '1000' }, control: { default: { mode: 'slow', ms: 3500 } } }, async (h) => {
   const a = await h.as('แอน');
   await a.send({ text: 'ส้ม ช่วยหน่อย' });
   await a.waitFor((x) => x.t === 'msg' && x.m.isBot);

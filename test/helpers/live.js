@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startHarness, waitFor, sleep } from './harness.js';
+import { ACK_PHRASES } from '../../src/messages.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const fixture = (n) => JSON.parse(fs.readFileSync(path.join(here, '..', 'fixtures', n), 'utf8'));
@@ -25,7 +26,7 @@ export async function ask(h, text, opt = {}) {
   await waitFor(() => h.jobs().length > jobsBefore && h.jobs().at(-1).status !== 'queued' && h.jobs().at(-1).status !== 'running' && h.jobs(),
     { timeout: 11 * 60_000, step: 500, what: 'งานจริงจบ' });
   await sleep(1500); // ให้ outbox ส่งข้อความท้ายสุดให้เสร็จ
-  return h.line.sent.slice(before + 1).map((s) => s.text);
+  return h.line.sent.slice(before).map((s) => s.text).filter((t) => !ACK_PHRASES.includes(t)); // ตัดตอบรับอัตโนมัติออก
 }
 
 export async function sendScript(h, messages) {

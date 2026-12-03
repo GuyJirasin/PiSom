@@ -6,13 +6,15 @@ import { WebSocketServer } from 'ws';
 import { validateName, pickName, readCount, BOT_NAME, BOT_ID } from './members.js';
 import { stickerById } from './stickers.js';
 import { layer1, fallbackCalled } from './trigger.js';
-import { MSG } from './messages.js';
+import { MSG, ACK_PHRASES } from './messages.js';
 
 const PREVIEW_MAX = 100;
 
 export function createHub({ cfg, store, classifier, queue, log, ctx }) {
   const conns = new Set(); // { ws, member }
   let chain = Promise.resolve();
+  /** FR-14/DEC-25: ตัวจับเวลาตอบรับอัตโนมัติ แยกตามข้อความคำสั่ง (messageId → { timer, jobId }) */
+  const pendingAck = new Map();
 
   const memberRows = () => store.listMembers().map((m) => ({ clientId: m.client_id, readUpto: m.read_upto }));
 
@@ -62,6 +64,11 @@ export function createHub({ cfg, store, classifier, queue, log, ctx }) {
   /** พี่ส้ม (หรือระบบ) พูดในกลุ่ม */
   function botSay(text, { replyTo } = {}) {
     if (ctx.closed) return null;
+    const p = replyTo ? pendingAck.get(replyTo) : null;
+    if (p) { // พี่ส้มตอบข้อความคำสั่งนี้แล้ว → ไม่ต้องตอบรับอัตโนมัติ และบันทึกเวลาตอบครั้งแรก
+      clearTimeout(p.timer); pendingAck.delete(replyTo);
+      store.updateJob(p.jobId, { ack_at: Date.now() });
+    }
     return addAndBroadcast({ id: crypto.randomUUID(), ts: Date.now(), senderId: BOT_ID, senderName: BOT_NAME, kind: 'bot', text, isBot: true, replyTo });
   }
 
@@ -75,8 +82,19 @@ export function createHub({ cfg, store, classifier, queue, log, ctx }) {
       botSay(r.reason === 'owner_busy' ? MSG.ownerBusy : MSG.queueFull, { replyTo: row.id });
       return;
     }
-    botSay(r.position === 0 ? MSG.ack : MSG.queued(r.position), { replyTo: row.id });
-    store.updateJob(jobId, { ack_at: Date.now() });
+    if (r.position > 0) { // ต้องรอคิว: แจ้งลำดับทันที (นับเป็นการตอบ)
+      pendingAck.set(row.id, { timer: null, jobId });
+      botSay(MSG.queued(r.position), { replyTo: row.id });
+      return;
+    }
+    // ทำเลย: ให้ AI คิดก่อน ถ้ายังไม่ตอบเมื่อครบเวลา (นับจากรับข้อความ) ค่อยตอบรับอัตโนมัติ
+    const wait = Math.max(0, cfg.ackDelayMs - (Date.now() - receivedAt));
+    const timer = setTimeout(() => {
+      if (ctx.closed || !pendingAck.has(row.id)) return;
+      botSay(ACK_PHRASES[Math.floor(Math.random() * ACK_PHRASES.length)], { replyTo: row.id });
+    }, wait);
+    timer.unref?.();
+    pendingAck.set(row.id, { timer, jobId });
   }
 
   async function decide(row, mentions, receivedAt) {
@@ -221,6 +239,6 @@ export function createHub({ cfg, store, classifier, queue, log, ctx }) {
       broadcast({ t: 'msg', m: wire(store.getMessage(id)) });
       return { id, seq: r.seq };
     },
-    closeAll() { for (const c of conns) try { c.ws.terminate(); } catch { /* ignore */ } conns.clear(); },
+    closeAll() { for (const p of pendingAck.values()) clearTimeout(p.timer); pendingAck.clear(); for (const c of conns) try { c.ws.terminate(); } catch { /* ignore */ } conns.clear(); },
   };
 }

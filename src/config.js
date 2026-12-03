@@ -25,6 +25,7 @@ export function loadConfig(env = process.env) {
     classifierPrewarm: env.CLASSIFIER_PREWARM !== '0',
     maxConcurrent: num('MAX_CONCURRENT', 3),
     queueWaitMax: num('QUEUE_WAIT_MAX', 5),
+    ackDelayMs: num('ACK_DELAY_MS', 10_000), // FR-14: ตอบรับอัตโนมัติถ้า AI ยังไม่ตอบภายในเวลานี้
     uploadMaxBytes: 10 * 1024 * 1024,
     textMaxLen: 2000,
     rateLimit: { count: 60, windowMs: 10_000 },

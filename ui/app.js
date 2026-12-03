@@ -18,6 +18,23 @@
     for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
     return el;
   };
+  // ไอคอนเส้นสีเทาแบบ LINE (SVG สร้างด้วย DOM ไม่ใช้ innerHTML)
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const ICONS = {
+    camera: [['path', { d: 'M4 8.5h3l1.6-2.5h6.8L17 8.5h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1z' }], ['circle', { cx: 12, cy: 13.3, r: 3.6 }]],
+    smile: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M8.3 14a4.2 4.2 0 0 0 7.4 0' }], ['path', { d: 'M9 9.6v.6M15 9.6v.6' }]],
+    sticker: [['path', { d: 'M5 3.5h14a1.5 1.5 0 0 1 1.5 1.5v9L14 20.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5z' }], ['path', { d: 'M20.5 14H15.5a1.5 1.5 0 0 0-1.5 1.5v5' }], ['path', { d: 'M8.5 11a3.6 3.6 0 0 0 6 0' }], ['path', { d: 'M9 8.3v.5M15 8.3v.5' }]],
+  };
+  const icon = (name) => {
+    const svg = document.createElementNS(SVGNS, 'svg');
+    for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: 26, height: 26, fill: 'none', stroke: '#8b9096', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+    for (const [tag, attrs] of ICONS[name]) {
+      const el = document.createElementNS(SVGNS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      svg.append(el);
+    }
+    return svg;
+  };
   const store = {
     get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
     set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
@@ -124,9 +141,9 @@
       ui.banner, ui.list,
       $('div', { class: 'composer' }, ui.reply, ui.mlist, ui.panelBox,
         $('div', { class: 'inputrow' },
-          $('button', { class: 'icon', title: 'ส่งรูป', onclick: () => ui.file.click() }, '📷'),
-          $('button', { class: 'icon', title: 'อีโมจิ', onclick: () => togglePanel('emoji') }, '😀'),
-          $('button', { class: 'icon', title: 'สติกเกอร์', onclick: () => togglePanel('stick') }, '🎴'),
+          $('button', { class: 'icon', title: 'ส่งรูป', 'aria-label': 'ส่งรูป', onclick: () => ui.file.click() }, icon('camera')),
+          $('button', { class: 'icon', title: 'อีโมจิ', 'aria-label': 'อีโมจิ', onclick: () => togglePanel('emoji') }, icon('smile')),
+          $('button', { class: 'icon', title: 'สติกเกอร์', 'aria-label': 'สติกเกอร์', onclick: () => togglePanel('stick') }, icon('sticker')),
           ui.input, $('button', { class: 'send', onclick: sendText }, 'ส่ง')),
         ui.file));
     document.addEventListener('visibilitychange', reportRead);
